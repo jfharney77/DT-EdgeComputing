@@ -1,0 +1,2 @@
+# Which use case the dashboard currently targets (spec 08). Set via the UI or by hand.
+use_case: "factory"

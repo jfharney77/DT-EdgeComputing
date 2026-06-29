@@ -1,0 +1,43 @@
+# Edge agent config — heat-pump HVAC (hvac-01) — Use Case 2
+device_id: hvac-01
+machine: hvac
+root: home
+telemetry_topic: home/hvac/telemetry
+
+triage_backend: rules        # "slm" to use the Ollama model (always falls back to rules)
+model: "llama3.2"           # an installed Ollama model (see `ollama list`)
+context_window:               # Context Visualizer export (spec 10)
+  enabled: false
+  out_dir: twin/cv_states
+
+triage_interval_s: 5
+heartbeat_interval_s: 15
+window_size: 30
+escalate_confidence_below: 0.6
+
+# peer coordination — smart-home load-shedding
+peer_device: evse-01
+peer_alert_on: high_draw      # announce intent before a high-draw cycle
+high_draw_sensor: power_draw
+high_draw_threshold: 2600
+draw_unit: W
+announce_interval_s: 10
+peer_reaction: shed_load      # on a neighbour's high-draw announce, cap our load
+peer_cooldown_s: 30
+power_budget_w: 5000
+
+rules:
+  power_draw:           { direction: high, warn: 2800, alarm: 3200 }
+  compressor_temp:      { direction: high, warn: 88,   alarm: 95 }
+  refrigerant_pressure: { direction: low,  warn: 8.0,  alarm: 6.5 }
+  room_temp_error:      { direction: high, warn: 2.0,  alarm: 3.0 }
+  vibration:            { direction: high, warn: 1.6,  alarm: 2.2 }
+
+cause_map:
+  refrigerant_pressure: "refrigerant leak"
+  compressor_temp: "refrigerant leak or overheating"
+  power_draw: "high load / fault"
+  room_temp_error: "insufficient heating/cooling capacity"
+  vibration: "fan or compressor wear"
+
+mqtt: { host: localhost, port: 1883 }

@@ -1,0 +1,19 @@
+# Use-case registry (spec 08).
+# Each use case is one architecture instance: a topic root + the edge/sim device pairs
+# that make it up. The dashboard reads this to populate the use-case selector and to
+# know which device configs to show/target. Adding a use case = a new entry here.
+factory:
+  label: "Factory predictive maintenance"
+  root: factory
+  blurb: "CNC mill + hydraulic pump → plant supervisor"
+  devices:
+    - { edge: config/edge-01.yaml, sim: config/mill.yaml }
+    - { edge: config/edge-02.yaml, sim: config/pump.yaml }
+
+home:
+  label: "Smart-home energy & appliance health"
+  root: home
+  blurb: "heat-pump HVAC + EV charger → home energy hub"
+  devices:
+    - { edge: config/edge-hvac.yaml, sim: config/hvac.yaml }
+    - { edge: config/edge-evse.yaml, sim: config/ev_charger.yaml }

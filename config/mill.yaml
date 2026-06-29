@@ -1,0 +1,43 @@
+# Simulator config — CNC milling machine (edge-01)
+device_id: edge-01
+machine: cnc_mill
+publish_topic: factory/cnc_mill/telemetry
+control_topic: factory/sim/control/cnc_mill
+publish_rate_hz: 1.0
+seed: 42
+
+mqtt:
+  host: localhost
+  port: 1883
+
+# Each sensor: a baseline, gaussian noise (std dev), an optional slow cyclic
+# component, and an optional coupling to the shared 0..1 "workload" signal.
+sensors:
+  vibration:        # mm/s     normal 0.5–2.0
+    baseline: 1.0
+    noise: 0.08
+    cycle_amp: 0.25
+    cycle_period_s: 90
+    workload_coupling: 0.4
+    clamp: [0.0, 12.0]
+  motor_temp:       # °C       normal 35–65
+    baseline: 45.0
+    noise: 0.6
+    cycle_amp: 4.0
+    cycle_period_s: 300
+    workload_coupling: 12.0
+    clamp: [20.0, 130.0]
+  spindle_load:     # %        normal 20–80
+    baseline: 35.0
+    noise: 2.0
+    cycle_amp: 5.0
+    cycle_period_s: 45
+    workload_coupling: 35.0
+    clamp: [0.0, 100.0]
+  acoustic:         # dB       normal 60–75
+    baseline: 66.0
+    noise: 0.8
+    cycle_amp: 2.0
+    cycle_period_s: 90
+    workload_coupling: 4.0
+    clamp: [40.0, 130.0]

@@ -1,0 +1,41 @@
+# Simulator config — EV charger / EVSE (evse-01) — Use Case 2
+device_id: evse-01
+machine: ev_charger
+publish_topic: home/ev_charger/telemetry
+control_topic: factory/sim/control/ev_charger
+publish_rate_hz: 1.0
+seed: 23
+
+mqtt:
+  host: localhost
+  port: 1883
+
+sensors:
+  charge_power:    # W       normal 0–7400 (Level 2)
+    baseline: 6000.0
+    noise: 40.0
+    cycle_amp: 200.0
+    cycle_period_s: 150
+    workload_coupling: 300.0
+    clamp: [0.0, 7400.0]
+  charge_current:  # A       normal 0–32
+    baseline: 26.0
+    noise: 0.3
+    cycle_amp: 1.0
+    cycle_period_s: 150
+    workload_coupling: 1.5
+    clamp: [0.0, 40.0]
+  connector_temp:  # °C      normal 25–50
+    baseline: 34.0
+    noise: 0.4
+    cycle_amp: 2.0
+    cycle_period_s: 200
+    workload_coupling: 4.0
+    clamp: [10.0, 120.0]
+  grid_voltage:    # V       normal 230–245
+    baseline: 238.0
+    noise: 0.8
+    cycle_amp: 2.5
+    cycle_period_s: 300
+    workload_coupling: -1.0
+    clamp: [180.0, 260.0]

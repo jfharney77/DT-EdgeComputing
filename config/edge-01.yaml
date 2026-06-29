@@ -1,0 +1,40 @@
+# Edge agent config — CNC mill (edge-01) — Use Case 1
+device_id: edge-01
+machine: cnc_mill
+root: factory
+telemetry_topic: factory/cnc_mill/telemetry
+
+# Triage backend (spec 02). "rules" = deterministic stand-in (Phase 2); "slm" = Ollama
+# model behind the same verdict schema (Phase 3). The SLM always falls back to rules.
+triage_backend: "rules"        # set to "slm" (or pass --backend slm) to use the model
+model: "llama3.2"            # an installed Ollama model (see `ollama list`)
+# ollama_host: "http://localhost:11434"   # default: OLLAMA_HOST env, else WSL gateway
+context_window:               # Context Visualizer export (spec 10)
+  enabled: false
+  out_dir: twin/cv_states
+
+triage_interval_s: 5
+heartbeat_interval_s: 15
+window_size: 30
+escalate_confidence_below: 0.6
+
+# peer coordination
+peer_device: edge-02
+peer_alert_on: anomaly       # broadcast a heads-up when we hit ANOMALY
+peer_reaction: sensitize     # on a neighbour's alert, get more sensitive
+peer_sensitivity: 0.85
+peer_cooldown_s: 30
+
+rules:                        # direction: "high" = bad above, "low" = bad below
+  vibration:    { direction: high, warn: 2.5, alarm: 3.5 }
+  motor_temp:   { direction: high, warn: 72,  alarm: 80 }
+  spindle_load: { direction: high, warn: 85,  alarm: 92 }
+  acoustic:     { direction: high, warn: 78,  alarm: 84 }
+
+cause_map:
+  vibration: "bearing wear or spindle imbalance"
+  motor_temp: "overheating / bearing wear"
+  spindle_load: "tool breakage or overload"
+  acoustic: "mechanical or tool fault"
+
+mqtt: { host: localhost, port: 1883 }

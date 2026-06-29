@@ -1,0 +1,36 @@
+# Edge agent config — hydraulic pump (edge-02) — Use Case 1
+device_id: edge-02
+machine: hydraulic_pump
+root: factory
+telemetry_topic: factory/pump/telemetry   # sim uses .../pump/... not .../hydraulic_pump/...
+
+triage_backend: rules        # "slm" to use the Ollama model (always falls back to rules)
+model: "llama3.2"           # an installed Ollama model (see `ollama list`)
+context_window:               # Context Visualizer export (spec 10)
+  enabled: false
+  out_dir: twin/cv_states
+
+triage_interval_s: 5
+heartbeat_interval_s: 15
+window_size: 30
+escalate_confidence_below: 0.6
+
+peer_device: edge-01
+peer_alert_on: anomaly
+peer_reaction: sensitize
+peer_sensitivity: 0.85
+peer_cooldown_s: 30
+
+rules:
+  inlet_pressure:  { direction: low,  warn: 1.0, alarm: 0.6 }
+  outlet_pressure: { direction: low,  warn: 8.0, alarm: 6.5 }
+  oil_temp:        { direction: high, warn: 72,  alarm: 80 }
+  flow_rate:       { direction: low,  warn: 33,  alarm: 27 }
+
+cause_map:
+  outlet_pressure: "seal leak"
+  flow_rate: "seal leak or blockage"
+  inlet_pressure: "intake blockage"
+  oil_temp: "overload / overheating"
+
+mqtt: { host: localhost, port: 1883 }

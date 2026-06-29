@@ -1,0 +1,18 @@
+# Central node config — plant supervisor (central-01) — Use Case 1 (factory)
+device_id: central-01
+root: factory
+
+# Diagnosis backend (spec 03). "rules" = deterministic correlation/diagnosis (default,
+# no model needed); "llm" = a large Ollama model behind the same JSON schema. The LLM
+# always falls back to rules on failure.
+diagnosis_backend: rules
+model: "llama3.1:8b"          # an installed Ollama model (see `ollama list`)
+# ollama_host: "http://localhost:11434"   # default: OLLAMA_HOST env, else WSL gateway
+
+correlation_window_s: 60      # two escalations within this window may be one root cause
+
+# Which machines share a subsystem → enables line-wide correlation (spec 03).
+machine_relationships:
+  shared_coolant_loop: [cnc_mill, hydraulic_pump]
+
+mqtt: { host: localhost, port: 1883 }

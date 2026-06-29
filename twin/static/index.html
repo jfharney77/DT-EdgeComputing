@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DT-EdgeComputing — Control Panel</title>
+<style>
+  :root { --bg:#0f1419; --panel:#1a212b; --line:#2b3644; --fg:#e6edf3; --mut:#8b98a5;
+          --accent:#4ea1ff; --ok:#3fb950; --warn:#d29922; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:18px; }
+  header p { margin:4px 0 0; color:var(--mut); font-size:13px; }
+  main { max-width:920px; margin:0 auto; padding:24px; }
+  h2 { font-size:14px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); }
+  .cases { display:flex; gap:12px; flex-wrap:wrap; }
+  .case { flex:1; min-width:240px; background:var(--panel); border:1px solid var(--line);
+          border-radius:10px; padding:14px 16px; cursor:pointer; }
+  .case.active { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .case h3 { margin:0 0 4px; font-size:15px; }
+  .case small { color:var(--mut); }
+  .dev { background:var(--panel); border:1px solid var(--line); border-radius:10px;
+         padding:14px 16px; margin-bottom:12px; }
+  .dev-head { display:flex; justify-content:space-between; align-items:baseline; }
+  .dev-head .id { font-weight:600; }
+  .dev-head .machine { color:var(--mut); font-size:13px; }
+  .row { display:flex; gap:16px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  label.field { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--mut); }
+  select, button { background:#0d1117; color:var(--fg); border:1px solid var(--line);
+                   border-radius:6px; padding:6px 10px; font:inherit; }
+  button { cursor:pointer; }
+  button.seg { border-radius:0; }
+  button.seg:first-of-type { border-radius:6px 0 0 6px; }
+  button.seg:last-of-type { border-radius:0 6px 6px 0; border-left:0; }
+  button.seg.on { background:var(--accent); border-color:var(--accent); color:#001; }
+  .cv { font-size:12px; color:var(--mut); margin-top:8px; }
+  .cv code { background:#0d1117; padding:2px 6px; border-radius:4px; color:var(--fg); }
+  .pill { font-size:11px; padding:2px 8px; border-radius:20px; border:1px solid var(--line); }
+  .pill.slm { color:var(--ok); border-color:var(--ok); }
+  .pill.rules { color:var(--warn); border-color:var(--warn); }
+  .note { color:var(--mut); font-size:12px; background:var(--panel); border:1px solid var(--line);
+          border-radius:8px; padding:10px 14px; }
+  .toggle { display:flex; }
+  /* --- twin --- */
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
+  button.go { background:var(--ok); border-color:var(--ok); color:#001; font-weight:600; }
+  button.stop { background:#b6303b; border-color:#b6303b; color:#fff; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:760px){ .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .panel h3 { margin:0 0 2px; font-size:15px; }
+  .badge { font-size:11px; font-weight:600; padding:2px 9px; border-radius:20px; }
+  .NORMAL { background:#1f3326; color:var(--ok); } .WATCH { background:#3a3115; color:var(--warn); }
+  .ANOMALY { background:#3a1a1d; color:#ff6b74; }
+  table.sens { width:100%; border-collapse:collapse; margin-top:8px; font-size:13px; }
+  table.sens td { padding:2px 4px; border-bottom:1px solid var(--line); }
+  table.sens td.n { color:var(--mut); } table.sens td.v { text-align:right; font-variant-numeric:tabular-nums; }
+  .trend { width:16px; display:inline-block; text-align:center; }
+  .rising { color:#ff6b74; } .falling { color:var(--accent); } .stable { color:var(--mut); }
+  .sc { display:flex; gap:14px; flex-wrap:wrap; margin-top:10px; font-size:12px; }
+  .sc b { color:var(--fg); } .sc .k { color:var(--mut); }
+  .ok-dot { color:var(--ok); } .bad-dot { color:var(--warn); }
+  .faultbtns { margin-top:10px; display:flex; gap:6px; flex-wrap:wrap; }
+  .faultbtns button { font-size:12px; padding:4px 9px; }
+  .faultbtns button.armed { background:var(--warn); border-color:var(--warn); color:#001; }
+  .timeline { max-height:320px; overflow:auto; }
+  .ev { display:flex; gap:8px; padding:5px 0; border-bottom:1px solid var(--line); font-size:12px; }
+  .ev .t { color:var(--mut); white-space:nowrap; }
+  .ev .ty { width:96px; font-weight:600; }
+  .ty-escalation{color:var(--warn);} .ty-diagnosis{color:var(--accent);} .ty-control{color:var(--ok);}
+  .ty-fault_onset{color:#ff6b74;} .ty-peer{color:#c08bff;} .ty-fault_cleared{color:var(--mut);}
+  .metrics { color:var(--mut); font-size:12px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>DT-EdgeComputing — Control Panel</h1>
+  <p id="sub">Select a use case and choose a model per edge device · <span id="ollama"></span></p>
+</header>
+<main>
+  <h2>Use case</h2>
+  <div class="cases" id="cases"></div>
+
+  <h2 style="margin-top:28px">Edge devices</h2>
+  <div id="devices"></div>
+
+  <div class="note" id="cvnote"></div>
+
+  <h2 style="margin-top:28px">Live twin (spec 05)</h2>
+  <div class="bar">
+    <button id="twinBtn" class="go">▶ Start twin</button>
+    <span id="twinStatus" class="metrics">stopped</span>
+    <span id="twinMetrics" class="metrics"></span>
+  </div>
+  <div class="grid" id="machines"></div>
+
+  <div class="grid" style="margin-top:12px">
+    <div class="panel">
+      <h3>Central diagnosis</h3>
+      <div id="central" class="metrics">—</div>
+    </div>
+    <div class="panel">
+      <h3>Message timeline</h3>
+      <div class="timeline" id="timeline"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+let MODELS = [], OLLAMA = "";
+
+async function api(path, method, body) {
+  const opt = { method: method || "GET" };
+  if (body) { opt.headers = {"Content-Type":"application/json"}; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  return r.json();
+}
+
+function renderCases(usecases, active) {
+  const el = document.getElementById("cases");
+  el.innerHTML = "";
+  for (const [key, c] of Object.entries(usecases)) {
+    const div = document.createElement("div");
+    div.className = "case" + (key === active ? " active" : "");
+    div.innerHTML = `<h3>${c.label}</h3><small>${c.blurb || ""}</small>`;
+    div.onclick = async () => { await api("/api/active","POST",{use_case:key}); load(); };
+    el.appendChild(div);
+  }
+}
+
+function modelOptions(selected) {
+  const opts = MODELS.length ? MODELS : (selected ? [selected] : []);
+  if (selected && !opts.includes(selected)) opts.unshift(selected);
+  return opts.map(m => `<option ${m===selected?"selected":""}>${m}</option>`).join("");
+}
+
+function renderDevices(devices) {
+  const el = document.getElementById("devices");
+  el.innerHTML = "";
+  for (const d of devices) {
+    const div = document.createElement("div");
+    div.className = "dev";
+    div.innerHTML = `
+      <div class="dev-head">
+        <span><span class="id">${d.device_id}</span> <span class="machine">${d.machine}</span></span>
+        <span class="pill ${d.triage_backend}">${d.triage_backend.toUpperCase()}</span>
+      </div>
+      <div class="row">
+        <label class="field">Model
+          <select data-dev="${d.device_id}" class="model">${modelOptions(d.model)}</select>
+        </label>
+        <label class="field">Triage backend
+          <span class="toggle">
+            <button class="seg ${d.triage_backend==='rules'?'on':''}" data-dev="${d.device_id}" data-b="rules">rules</button>
+            <button class="seg ${d.triage_backend==='slm'?'on':''}" data-dev="${d.device_id}" data-b="slm">slm</button>
+          </span>
+        </label>
+        <label class="field">Watch context (spec 10)
+          <span class="toggle">
+            <button class="seg ${!d.cv_enabled?'on':''}" data-dev="${d.device_id}" data-cv="off">off</button>
+            <button class="seg ${d.cv_enabled?'on':''}" data-dev="${d.device_id}" data-cv="on">on</button>
+          </span>
+        </label>
+      </div>
+      <div class="cv">Context Visualizer state file: <code>${d.cv_state}</code></div>`;
+    el.appendChild(div);
+  }
+  el.querySelectorAll("select.model").forEach(s => s.onchange = async e => {
+    await api(`/api/device/${e.target.dataset.dev}/model`, "POST", {model: e.target.value});
+    load();
+  });
+  el.querySelectorAll("button[data-b]").forEach(b => b.onclick = async e => {
+    await api(`/api/device/${e.target.dataset.dev}/backend`, "POST", {backend: e.target.dataset.b});
+    load();
+  });
+  el.querySelectorAll("button[data-cv]").forEach(b => b.onclick = async e => {
+    await api(`/api/device/${e.target.dataset.dev}/cv`, "POST", {enabled: e.target.dataset.cv==="on"});
+    load();
+  });
+}
+
+async function load() {
+  const uc = await api("/api/usecases");
+  renderCases(uc.usecases, uc.active);
+  const dev = await api("/api/devices");
+  renderDevices(dev.devices);
+  document.getElementById("cvnote").innerHTML =
+    `<b>To watch a model's context window:</b> set a device's backend to <b>slm</b> and ` +
+    `context to <b>on</b>, run it (e.g. <code>python3 -m edge.run_edge --config ` +
+    `${dev.devices[0]?.config || "config/edge-01.yaml"}</code> or the self-test), then ` +
+    `start the Context Visualizer backend with ` +
+    `<code>ALLOWED_PATHS=${dev.cv_states_dir}</code> and load <code>${dev.cv_states_dir}/` +
+    `&lt;device&gt;.json</code> — one viewer panel per edge device.`;
+}
+
+// ----------------------------------------------------------------- live twin
+let TWIN_RUNNING = false, FAULTS = {}, POLL = null;
+
+function fmtNum(v){ return typeof v === "number" ? (Math.abs(v)>=100?v.toFixed(0):v.toFixed(2)) : v; }
+const ARROW = { rising:"▲", falling:"▼", stable:"·" };
+
+function machinePanel(name, m, faultList) {
+  const sc = m.scorecard || {};
+  const rows = Object.entries(m.latest_sensors || {}).map(([s,v]) => {
+    const tr = (m.trend||{})[s] || "stable";
+    const thr = (m.active_thresholds||{})[s];
+    return `<tr><td class="n">${s}</td>
+      <td class="v">${fmtNum(v)}</td>
+      <td class="trend ${tr}">${ARROW[tr]}</td>
+      <td class="n v">${thr!==undefined?("⌀ "+fmtNum(thr)):""}</td></tr>`;
+  }).join("");
+  const conf = m.edge_confidence!=null ? ` · conf ${m.edge_confidence}` : "";
+  const gt = m.ground_truth_fault ? `<span class="bad-dot">⚠ ${m.ground_truth_fault} @${(sc.severity??"")}</span>` : "";
+  const scLine = sc.fault ? `<div class="sc">
+      <span><span class="k">detected</span> <b>${sc.detected?"yes":"no"}</b></span>
+      <span><span class="k">t-detect</span> <b>${sc.time_to_detect_s??"–"}s</b></span>
+      <span><span class="k">t-escalate</span> <b>${sc.time_to_escalate_s??"–"}s</b></span>
+      <span><span class="k">root-cause</span> <b class="${sc.root_cause_correct?'ok-dot':'bad-dot'}">${sc.root_cause_correct?"correct":"—"}</b></span>
+    </div>` : "";
+  const btns = (faultList||[]).map(f =>
+    `<button data-m="${name}" data-f="${f}">inject ${f}</button>`).join("")
+    + `<button data-m="${name}" data-clear="1">clear</button>`;
+  return `<div class="panel">
+    <div class="dev-head"><h3>${name} <span class="machine">${m.device_id||""}</span></h3>
+      <span class="badge ${m.edge_state}">${m.edge_state}${conf}</span></div>
+    <div class="metrics">${m.summary||""} ${gt}</div>
+    <table class="sens">${rows}</table>
+    ${scLine}
+    <div class="faultbtns">${btns}</div>
+  </div>`;
+}
+
+function renderTwin(s) {
+  const el = document.getElementById("machines");
+  el.innerHTML = Object.entries(s.machines||{})
+    .map(([n,m]) => machinePanel(n, m, FAULTS[n])).join("");
+  el.querySelectorAll("button[data-f]").forEach(b => b.onclick = () =>
+    api("/api/twin/inject","POST",{machine:b.dataset.m, fault:b.dataset.f, severity:0.85}));
+  el.querySelectorAll("button[data-clear]").forEach(b => b.onclick = () =>
+    api("/api/twin/clear","POST",{machine:b.dataset.m}));
+
+  const d = (s.central||{}).last_diagnosis;
+  document.getElementById("central").innerHTML = d ? `
+    <b>${d.root_cause}</b><br>
+    <span class="badge ${d.scope==='line_wide'?'ANOMALY':'WATCH'}">${d.scope} · ${d.severity}</span>
+    devices: ${(d.correlated_devices||[]).join(", ")}<br>
+    <i>${d.recommended_action||""}</i><br>${d.explanation||""}` : "—";
+
+  document.getElementById("timeline").innerHTML = (s.recent_events||[]).map(e =>
+    `<div class="ev"><span class="t">${(e.ts||"").slice(11,19)}</span>
+      <span class="ty ty-${e.type}">${e.type}</span>
+      <span>${[e.from,e.to].filter(Boolean).join("")} ${e.summary||""}</span></div>`).join("");
+
+  const mt = s.metrics||{};
+  document.getElementById("twinMetrics").textContent =
+    `· bus ${mt.bus_messages} msgs · ${mt.triages} triages · ${mt.escalations} escalations · esc-rate ${mt.escalation_rate}`;
+}
+
+async function pollState() {
+  const r = await api("/api/state");
+  if (r.running && r.state) renderTwin(r.state);
+}
+
+async function toggleTwin() {
+  if (!TWIN_RUNNING) {
+    const f = await api("/api/faults"); FAULTS = f.faults || {};
+    await api("/api/twin/start","POST",{use_case: (await api("/api/usecases")).active, tick_hz:2});
+    TWIN_RUNNING = true;
+    document.getElementById("twinBtn").textContent = "■ Stop twin";
+    document.getElementById("twinBtn").className = "stop";
+    document.getElementById("twinStatus").textContent = "running";
+    POLL = setInterval(pollState, 1000); pollState();
+  } else {
+    await api("/api/twin/stop","POST",{});
+    TWIN_RUNNING = false; clearInterval(POLL); POLL = null;
+    document.getElementById("twinBtn").textContent = "▶ Start twin";
+    document.getElementById("twinBtn").className = "go";
+    document.getElementById("twinStatus").textContent = "stopped";
+  }
+}
+document.getElementById("twinBtn").onclick = toggleTwin;
+
+async function init() {
+  const m = await api("/api/models");
+  MODELS = m.models; OLLAMA = m.ollama_host;
+  document.getElementById("ollama").textContent =
+    MODELS.length ? `${MODELS.length} Ollama models @ ${OLLAMA}` : `Ollama unreachable @ ${OLLAMA}`;
+  load();
+}
+init();
+</script>
+</body>
+</html>

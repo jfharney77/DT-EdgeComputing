@@ -1,0 +1,48 @@
+# Simulator config — heat-pump HVAC (hvac-01) — Use Case 2
+device_id: hvac-01
+machine: hvac
+publish_topic: home/hvac/telemetry
+control_topic: factory/sim/control/hvac
+publish_rate_hz: 1.0
+seed: 11
+
+mqtt:
+  host: localhost
+  port: 1883
+
+sensors:
+  power_draw:           # W       normal 800–2500
+    baseline: 1400.0
+    noise: 25.0
+    cycle_amp: 300.0
+    cycle_period_s: 120
+    workload_coupling: 500.0
+    clamp: [0.0, 6000.0]
+  compressor_temp:      # °C      normal 50–85
+    baseline: 62.0
+    noise: 0.7
+    cycle_amp: 6.0
+    cycle_period_s: 180
+    workload_coupling: 10.0
+    clamp: [20.0, 140.0]
+  refrigerant_pressure: # bar     normal 8–15
+    baseline: 11.0
+    noise: 0.15
+    cycle_amp: 0.6
+    cycle_period_s: 180
+    workload_coupling: 0.5
+    clamp: [0.0, 25.0]
+  room_temp_error:      # °C      normal 0–1.5 (abs deviation from setpoint)
+    baseline: 0.5
+    noise: 0.08
+    cycle_amp: 0.2
+    cycle_period_s: 240
+    workload_coupling: 0.1
+    clamp: [0.0, 12.0]
+  vibration:            # mm/s    normal 0.3–1.5
+    baseline: 0.7
+    noise: 0.05
+    cycle_amp: 0.15
+    cycle_period_s: 90
+    workload_coupling: 0.2
+    clamp: [0.0, 10.0]

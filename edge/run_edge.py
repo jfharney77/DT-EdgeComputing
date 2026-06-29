@@ -1,0 +1,69 @@
+"""Run one edge agent against a live MQTT broker (spec 02).
+
+Example:
+  python -m edge.run_edge --config config/edge-01.yaml
+
+Needs a broker + a running simulator publishing telemetry. For a broker-free
+demonstration of the triage/escalation logic, use `python -m edge.selftest` instead.
+"""
+from __future__ import annotations
+
+import argparse
+import signal
+import sys
+
+import yaml
+
+from common import mqtt_helpers
+from edge import slm
+from edge.edge_agent import EdgeAgent
+
+
+def load_config(path: str) -> dict:
+    with open(path, "r", encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Edge device agent")
+    ap.add_argument("--config", required=True, help="path to edge yaml")
+    ap.add_argument("--backend", choices=["rules", "slm"], default=None,
+                    help="override triage_backend in the config")
+    ap.add_argument("--cv-export", action="store_true",
+                    help="export this device's SLM context to twin/cv_states (spec 10)")
+    args = ap.parse_args()
+
+    cfg = load_config(args.config)
+    client = mqtt_helpers.connect(
+        cfg["mqtt"]["host"], cfg["mqtt"]["port"], client_id=f"edge-{cfg['device_id']}"
+    )
+
+    def publish(topic, payload, qos=0, retain=False):
+        mqtt_helpers.publish_json(client, topic, payload, qos=qos, retain=retain)
+
+    # Pick the triage backend: rules (default) or an Ollama SLM behind the same schema.
+    classify = slm.build_classifier(cfg, backend=args.backend, cv_export=args.cv_export)
+    backend = args.backend or cfg.get("triage_backend", "rules")
+    print(f"[edge {cfg['device_id']}] triage backend: {backend}"
+          + (f" (model {cfg.get('model')})" if backend == "slm" else ""), file=sys.stderr)
+
+    agent = EdgeAgent(cfg, publish, classify=classify)
+    mqtt_helpers.subscribe_json(client, agent.topics["telemetry"], agent.on_telemetry, qos=0)
+    mqtt_helpers.subscribe_json(client, agent.topics["control"], agent.on_control, qos=1)
+    mqtt_helpers.subscribe_json(client, agent.topics["peer"], agent.on_peer, qos=1)
+
+    print(f"[edge {cfg['device_id']}] listening on {agent.topics['telemetry']} "
+          f"(root={cfg['root']})", file=sys.stderr)
+
+    stop = {"go": True}
+    signal.signal(signal.SIGINT, lambda *_: stop.update(go=False))
+    while stop["go"]:
+        signal.pause()
+
+    client.loop_stop()
+    client.disconnect()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

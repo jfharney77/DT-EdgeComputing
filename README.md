@@ -1,0 +1,201 @@
+# DT-EdgeComputing
+
+A **digital twin of a hierarchical edge-LLM system**: two edge devices each run a
+small language model to triage one device, coordinating peer-to-peer and escalating
+hard cases to a central device running a large language model. The same
+architecture is demonstrated on two domains:
+
+- **Use Case 1 — Factory predictive maintenance** ([`USE_CASE.md`](./USE_CASE.md)): CNC mill + hydraulic pump → plant supervisor. _Fine-tuning variant:_ [`USE_CASEalt.md`](./USE_CASEalt.md).
+- **Use Case 2 — Smart-home energy & appliance health** ([`USE_CASE_2.md`](./USE_CASE_2.md)): heat-pump HVAC + EV charger → home energy hub. _Fine-tuning variant:_ [`USE_CASE_2alt.md`](./USE_CASE_2alt.md).
+
+📄 **Start here:** [`USE_CASE.md`](./USE_CASE.md) / [`USE_CASE_2.md`](./USE_CASE_2.md) · 🏗️ [`ARCHITECTURE.md`](./ARCHITECTURE.md) · 📐 [`specs/`](./specs/) · 🖼️ [`assets/`](./assets/ASSETS.md)
+
+## Status
+
+| Phase | What | State |
+|-------|------|-------|
+| 1 | Physical-process simulator (`sim/`) | ✅ built |
+| 2 | Edge agents — rules (`edge/`) | ✅ built |
+| 3 | Edge SLM (Ollama, `edge/slm.py`) | ✅ built |
+| 4 | Central LLM (Ollama, `central/`) | ✅ built |
+| 5 | Twin state + dashboard (`twin/`) | ✅ built |
+| 6 | Containerize | ⬜ next |
+
+See [`specs/06-implementation-roadmap.md`](./specs/06-implementation-roadmap.md). Newer
+capabilities: [`specs/08`](./specs/08-use-case-selection-ui.md) (use-case selector),
+[`specs/09`](./specs/09-edge-model-selection.md) (per-device model selector),
+[`specs/10`](./specs/10-context-window-integration.md) (watch each edge SLM's context
+window in the [Context Visualizer](../context_window)).
+
+## Quick start — Phase 1 (the simulator)
+
+### Option A: no installs, no broker (dry run)
+The simulator's math is pure stdlib, so you can see telemetry immediately:
+
+```bash
+python3 -m sim.run_simulator --config config/mill.yaml --dry-run --ticks 5
+```
+
+### Option B: full run over MQTT
+1. **Start a broker** (Docker, since it's already on your machine):
+   ```bash
+   docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto
+   ```
+2. **Install deps** (in a venv):
+   ```bash
+   python3 -m venv .venv && source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+3. **Run both simulators** (two terminals, or add `&`):
+   ```bash
+   python -m sim.run_simulator --config config/mill.yaml
+   python -m sim.run_simulator --config config/pump.yaml
+   ```
+4. **Watch the bus** (another terminal):
+   ```bash
+   docker exec -it mosquitto mosquitto_sub -t 'factory/#' -v
+   ```
+5. **Inject a fault** and watch the numbers change:
+   ```bash
+   python -m sim.inject_fault --machine cnc_mill --fault bearing_wear --severity 0.7
+   python -m sim.inject_fault --machine cnc_mill --clear
+   ```
+
+For Use Case 2, swap the configs:
+```bash
+python3 -m sim.run_simulator --config config/hvac.yaml --dry-run --ticks 5
+python3 -m sim.run_simulator --config config/ev_charger.yaml --dry-run --ticks 5
+```
+
+## Quick start — Phase 2 (the edge agents)
+
+### Option A: no installs, no broker (self-test)
+Wires a simulator straight into an edge agent in-process, drives a fault from
+NORMAL → WATCH → ANOMALY, and prints the triage timeline + escalations + peer activity:
+
+```bash
+python3 -m edge.selftest --edge-config config/edge-01.yaml --sim-config config/mill.yaml
+```
+Swap in any device pair: `edge-02`/`pump`, `edge-hvac`/`hvac`, `edge-evse`/`ev_charger`.
+
+### Option B: full run over MQTT
+With the broker + simulators running (see Phase 1, Option B), start the edge agents:
+```bash
+python -m edge.run_edge --config config/edge-01.yaml
+python -m edge.run_edge --config config/edge-02.yaml
+```
+Then inject a fault and watch escalations appear:
+```bash
+docker exec -it mosquitto mosquitto_sub -t 'factory/#' -v   # or 'home/#' for Use Case 2
+python -m sim.inject_fault --machine cnc_mill --fault bearing_wear --severity 0.7
+```
+
+Phase 2 triage is **rule-based** (a deterministic stand-in for the SLM, same JSON
+verdict schema) so the escalation/peer/heartbeat plumbing is proven before model
+latency arrives in Phase 3.
+
+## Quick start — Phase 3 (the edge SLM)
+
+The edge agent can run an **Ollama SLM** behind the same verdict schema instead of the
+rules (spec 02). It forces JSON, validates + retries once, and **falls back to the rule
+classifier** if the model misbehaves — so the rules never go away.
+
+```bash
+# Broker-free self-test on the SLM (Ollama must be reachable; see Environment in CLAUDE.md).
+python3 -m edge.selftest --backend slm \
+  --edge-config config/edge-01.yaml --sim-config config/mill.yaml
+
+# Live over MQTT (with broker + simulator running):
+python3 -m edge.run_edge --config config/edge-01.yaml --backend slm
+```
+On WSL, Ollama usually runs on the Windows host; the model client autodetects the WSL
+gateway (override with `OLLAMA_HOST` or `ollama_host:` in the config). Set the model per
+device with `model:` (any name from `ollama list`); `triage_backend: slm` makes it the
+default. A small base model will over-triage out of the box — that gap is what the
+Context Visualizer (below) and fine-tuning (spec 07) are for.
+
+## Quick start — Phase 4 (the central node)
+
+The central node consumes edge escalations, **correlates** near-simultaneous ones, runs a
+large model (or the deterministic fallback) to diagnose, and pushes control back down —
+threshold updates to the implicated edge, an acknowledgement to the escalating device, and
+a diagnosis record for the twin (spec 03).
+
+```bash
+# Broker-free self-test: drives real edges off the sim to make genuine escalations, then
+# proves (1) single diagnosis + the control is applied by the edge, and (2) two correlated
+# escalations become one line-wide diagnosis naming both machines.
+python3 -m central.selftest --central-config config/central-01.yaml          # factory
+python3 -m central.selftest --central-config config/central-home.yaml        # smart home
+python3 -m central.selftest --central-config config/central-01.yaml --backend llm  # use the LLM
+
+# Live over MQTT (with broker + simulators + edge agents running):
+python3 -m central.run_central --config config/central-01.yaml --backend llm
+```
+Diagnosis is **rules-based by default** (deterministic correlation + threshold tightening,
+no model needed). Set `diagnosis_backend: llm` or `--backend llm` to use the configured
+Ollama model (`llama3.1:8b`); it forces JSON, validates + retries, and **falls back to the
+rule engine** on any failure — same safety net as the edge SLM.
+
+## Quick start — Phase 5 (the digital twin + dashboard)
+
+The twin makes the whole system **observable and interactive**. The dashboard runs the
+entire chain (sim → edge → central → state mirror) **in one process with no broker** and
+renders live per-machine panels, a message timeline, the central diagnosis, a scorecard,
+and fault-injection buttons (spec 05).
+
+```bash
+python3 -m twin.dashboard        # then open http://localhost:8077 and click "▶ Start twin"
+```
+The same page is the **control panel**: pick the active **use case** (spec 08) and a
+**model + triage backend + context export per edge device** (specs 09/10), written back
+into the YAML configs (comments preserved). Then **Start twin** and click **inject** on a
+machine to watch the cause → triage → escalation → diagnosis → control chain unfold, with
+time-to-detect on the scorecard.
+
+Headless checkpoint (no browser, no broker) — injects a fault and asserts the mirror
+reflects it with a sensible time-to-detect, writing `twin/state.json`:
+```bash
+python3 -m twin.selftest --use-case factory     # or: --use-case home
+```
+Live over MQTT instead of the in-process engine (with a broker + sim/edge/central running):
+```bash
+python3 -m twin.run_twin --use-case factory     # mirrors factory/# → twin/state.json
+```
+
+## Watch the edge SLMs (spec 10)
+
+Each device's SLM triage can export its exact prompt + verdict as a **Context Visualizer**
+`state.json`, so you can watch its context window in the
+[context_window](../context_window) app:
+```bash
+# Export this device's context each triage (or set context_window.enabled via the dashboard):
+python3 -m edge.selftest --backend slm --cv-export \
+  --edge-config config/edge-01.yaml --sim-config config/mill.yaml
+# → writes twin/cv_states/edge-01.json
+
+# Point the Context Visualizer at the export dir and load that file (one panel per device):
+cd ../context_window/backend
+ALLOWED_PATHS=$(cd ../../DT-EdgeComputing && pwd)/twin/cv_states \
+  .venv/bin/uvicorn main:app --port 8000
+```
+
+### Available faults
+| Use case | Machine | Faults |
+|----------|---------|--------|
+| 1 | `cnc_mill` | `bearing_wear`, `tool_breakage` |
+| 1 | `hydraulic_pump` | `seal_leak`, `intake_blockage` |
+| 2 | `hvac` | `refrigerant_leak`, `short_cycling`, `fan_motor_wear` |
+| 2 | `ev_charger` | `connector_overheat`, `grid_brownout`, `charge_fault` |
+
+## Layout
+```
+sim/        physical-process simulator (spec 01)
+edge/       edge agent — rules + Ollama SLM (specs 02, 09, 10)
+central/    central node — correlation + diagnosis + control push (spec 03)
+twin/       state mirror + engine + dashboard + cv_states/ (specs 05, 08–10)
+common/     MQTT helpers, in-proc bus, cv_export.py (specs 04, 05, 10)
+config/     per-device YAML configs + usecases.yaml / active.yaml
+specs/      design specifications (00–10)
+assets/     architecture-matched stock imagery
+```

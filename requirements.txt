@@ -1,0 +1,11 @@
+# Digital Twin — Edge Computing
+# Phase 1 (simulator) needs only paho-mqtt + pyyaml.
+# numpy is intentionally NOT required: the simulator uses the stdlib so it can
+# run in --dry-run mode with no installs at all.
+
+paho-mqtt>=2.0
+pyyaml>=6.0
+
+# Added in later phases:
+# ollama>=0.3      # edge/central LLM calls (phases 3-4)
+# streamlit>=1.36  # dashboard (phase 5)

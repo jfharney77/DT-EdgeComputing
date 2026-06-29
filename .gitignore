@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Twin runtime artifacts
+state.json
+twin/cv_states/*.json
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

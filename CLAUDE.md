@@ -1,0 +1,138 @@
+# CLAUDE.md — DT-EdgeComputing
+
+Guidance for AI agents working in this repo. (`AGENTS.md` is an identical copy for
+tool-agnostic agents.)
+
+## What this project is
+A **digital twin of a hierarchical edge-LLM system**: two edge devices each run a
+small language model (SLM) to triage one device, coordinate peer-to-peer, and
+escalate hard cases to a central device running a large language model (LLM). It is
+an educational/simulation project (no real hardware). Two domains share one
+architecture:
+
+- **Use Case 1 — Factory** (`USE_CASE.md`): CNC mill + hydraulic pump → plant supervisor.
+- **Use Case 2 — Smart home** (`USE_CASE_2.md`): heat-pump HVAC + EV charger → home energy hub.
+- **Fine-tuning variants** (`USE_CASEalt.md`, `USE_CASE_2alt.md`): scenarios that
+  justify fine-tuning the edge SLMs; specified in `specs/07`.
+
+Read `README.md` first, then `USE_CASE.md`, then `specs/` (00–07), then `ARCHITECTURE.md`.
+
+## Architecture (3 tiers, MQTT bus)
+`physical-process simulator → edge agent (SLM) → central agent (LLM)`, all over an
+MQTT broker (Mosquitto). Patterns: edge→central escalation, central→edge control
+push, edge↔edge peer (factory: sensitize; smart home: load-shed). See
+`ARCHITECTURE.md` (Mermaid diagrams) and `specs/00`.
+
+## Repo layout
+```
+sim/        physical-process simulator (spec 01)        — Phase 1 ✅
+edge/       edge agent: rules + Ollama SLM (specs 02,09,10) — Phase 2,3 ✅
+central/    central node: correlation + diagnosis + control push (spec 03) — Phase 4 ✅
+twin/       state mirror + in-proc engine + dashboard (specs 05,08–10) — Phase 5 ✅
+common/     mqtt_helpers.py, topics.py, inproc_bus.py, cv_export.py (specs 04,05,10)
+config/     per-device + central YAML + usecases.yaml/active.yaml
+specs/      00–10 design specs (00 architecture … 07 fine-tuning, 08–10 UI/SLM/cv)
+assets/     architecture-matched stock images + ASSETS.md
+```
+
+## Status (roadmap = `specs/06`)
+- ✅ **Phase 1** — simulator: `sim/` (sensors + injectable faults, 4 machines)
+- ✅ **Phase 2** — edge agents (rule-based triage): `edge/`
+- ✅ **Phase 3** — Ollama SLM behind the verdict interface: `edge/slm.py` (JSON-mode via
+  stdlib urllib, validate+retry, **rule fallback preserved**). Opt-in via
+  `triage_backend: slm` or `--backend slm`.
+- ✅ **Phase 4** — central node: `central/` (correlation window → diagnosis → control
+  push + ack + diagnosis record). `central/llm.py` = Ollama diagnoser (`llama3.1:8b`) +
+  deterministic `rule_diagnose` fallback; opt-in via `diagnosis_backend: llm`/`--backend llm`.
+- ✅ **Phase 5** — digital twin: `twin/state.py` (state mirror + scorecard),
+  `twin/engine.py` (whole chain wired in-process via `common/inproc_bus.py`, no broker),
+  `twin/dashboard.py` (live panels + timeline + central + scorecard + fault buttons, plus
+  the spec-08/09/10 selectors), `twin/run_twin.py` (live MQTT mirror). Verify broker-free:
+  `python3 -m twin.selftest --use-case factory`.
+- ⬜ **Phase 6 (NEXT)** Docker compose · Phase 3.5 fine-tuning (spec 07) · Phase 7 hardening
+
+## Central node design notes (spec 03)
+- Same transport-agnostic pattern as the edge: `CentralAgent(cfg, publish, clock,
+  diagnose)` with injected `publish` + pluggable `diagnose`; MQTT only in
+  `run_central.py`; broker-free `central/selftest.py`.
+- **Correlation** = a `correlation_window_s` deque of recent escalations; an escalation
+  from another machine within the window + a shared subsystem (`machine_relationships`)
+  ⇒ `scope: line_wide`. De-dupes by `msg_id` (edges re-escalate on cooldown).
+- **Control loop**: the edge escalation now carries `implicated` (most-deviant sensor +
+  its active alarm/direction) and `active_thresholds`, so central can tighten a concrete
+  threshold. Central publishes the flat `{sensor: value}` shape the edge `on_control`
+  already applies. Verified end-to-end in the self-test (edge.pushed updates).
+
+## Twin design notes (spec 05)
+- **`TwinState`** is transport-agnostic: `apply(topic, payload)` classifies by topic
+  suffix (`/telemetry`, `/status`, `/escalation`, `/peer/alert`, `/control/`,
+  `/central/diagnosis`) and keys machines by the payload's `machine` field (NOT the topic
+  segment — pump telemetry is `factory/pump/telemetry` but machine is `hydraulic_pump`).
+  Scorecard times use an injected clock; reuses `edge.rules.compute_trends`.
+- **`TwinEngine`** wires sim+edge+central+TwinState through **`common/inproc_bus.py`** (a
+  tiny MQTT-style pub/sub with `+`/`#` matching, synchronous + re-entrant). A daemon thread
+  steps the sims; this is the broker-free demo path the dashboard drives. Live deployments
+  still use MQTT (`twin/run_twin.py`).
+- The dashboard holds one global `_engine` (lock-guarded; the HTTP server is threaded).
+  Fault injection calls `sim.inject` directly — no control-topic round-trip in demo mode.
+
+## New capabilities (specs 08–10)
+- **Use-case + model selection** is config-driven: `config/usecases.yaml` registry +
+  `config/active.yaml` marker; the dashboard edits `model:`/`triage_backend:` lines in
+  place (comments preserved). Adding a use case = a registry entry, no code.
+- **Context Visualizer:** each SLM triage can export `twin/cv_states/{device_id}.json`
+  (system+window+verdict) for `/home/john/fable5/context_window` — point its loader at
+  the dir with `ALLOWED_PATHS`. `common/cv_export.py` is a vendored copy; keep it in sync.
+- **Ollama on WSL:** `edge/slm.py` autodetects the Windows-host gateway; models are NOT
+  installed in WSL. `model:` must name something from `ollama list` (e.g. `llama3.2`,
+  not the spec's illustrative `llama3.2:3b`).
+
+## How to run / verify (no installs, no broker)
+Both phases have a **stdlib-only path** used for verification:
+```bash
+# Phase 1 — simulator dry run
+python3 -m sim.run_simulator --config config/mill.yaml --dry-run --ticks 5
+
+# Phase 2 — edge agent self-test (sim→agent in-process; prints NORMAL→WATCH→ANOMALY)
+python3 -m edge.selftest --edge-config config/edge-01.yaml --sim-config config/mill.yaml
+```
+Device pairs: `edge-01`/`mill`, `edge-02`/`pump`, `edge-hvac`/`hvac`, `edge-evse`/`ev_charger`.
+
+Full MQTT path needs `pip install -r requirements.txt` (paho-mqtt, pyyaml) + a
+broker (`docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto`). See README.
+
+## Key conventions / design choices (follow these)
+- **Pure stdlib for core logic.** Simulator + rules use only stdlib (random, math,
+  statistics). `paho-mqtt` is imported **lazily** so dry-run/self-test need no installs.
+  Do not add numpy/heavy deps to the core paths.
+- **Transport-agnostic agents.** `EdgeAgent` takes an injected `publish(topic,
+  payload, qos, retain)` and exposes `on_telemetry/on_control/on_peer`. MQTT wiring
+  lives only in `run_edge.py`; tests inject a fake publish. Preserve this so things
+  stay testable without a broker.
+- **Config-driven engines.** Adding a machine/appliance = a new YAML config (+ fault
+  profiles in `sim/faults.py` if it has new failure modes). No engine edits.
+- **One verdict schema** across rules and (future) SLM:
+  `{state: NORMAL|WATCH|ANOMALY, confidence, summary, suspected_cause, recommend_escalate}`.
+  Phase 3 must keep this schema so the swap is drop-in.
+- **`_ground_truth`** is emitted by the simulator on every sample (active fault +
+  severity). The edge agent must IGNORE it (strip before any model sees it); it's
+  only for dashboards/eval and for generating fine-tuning labels (spec 07).
+- **Topics** derive from a configurable `root` (`factory` | `home`) via
+  `common/topics.py`. Verify with `mosquitto_sub -t '{root}/#' -v`.
+- **Always verify changes** by running the relevant dry-run/self-test and reporting
+  real output. Match the existing code style (concise, commented, stdlib-first).
+
+## Known wrinkles / gotchas
+- **Topic namespace mismatch:** smart-home telemetry publishes under `home/...` but
+  fault injection still uses the shared `factory/sim/control/{machine}` prefix
+  (`sim/inject_fault.py` hard-codes it). Documented in `specs/04`. Doesn't affect
+  Phase 2; unify under one `{root}` when convenient.
+- **Self-test severities** are tuned per machine in `edge/selftest.py` (`SCENARIO`)
+  so faults pass cleanly through WATCH before ANOMALY (workload coupling raises some
+  baselines). If you add a machine, add its scenario row.
+- Verification so far is via the in-process self-tests, **not** a live broker run.
+
+## Environment
+WSL2, Python 3.12. `pyyaml` installed; `paho-mqtt`/`numpy` are NOT. Docker is
+available (Windows host). Ollama (for Phase 3+) may run on the Windows host — see
+the user's `ollama-wsl` skill.

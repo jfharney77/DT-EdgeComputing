@@ -1,0 +1,18 @@
+# Central node config — home energy hub (home-hub-01) — Use Case 2 (smart home)
+device_id: home-hub-01
+root: home
+
+diagnosis_backend: rules      # "llm" to use the Ollama model (always falls back to rules)
+model: "llama3.1:8b"          # an installed Ollama model (see `ollama list`)
+# ollama_host: "http://localhost:11434"
+
+correlation_window_s: 60
+
+# Shared electrical supply + the main-breaker limit + tariff (spec 03 smart-home form).
+machine_relationships:
+  shared_supply:
+    devices: [hvac, ev_charger]
+    main_breaker_a: 60
+    tariff: time_of_use
+
+mqtt: { host: localhost, port: 1883 }
