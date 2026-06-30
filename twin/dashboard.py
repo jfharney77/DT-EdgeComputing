@@ -39,6 +39,32 @@ CV_STATES = ROOT / "twin" / "cv_states"
 _engine: TwinEngine | None = None
 _engine_lock = threading.Lock()
 
+# Compose/MQTT mode (spec 06): when MQTT_HOST is set the device containers do the real
+# work over the broker — the dashboard observes the mirror's shared state.json and injects
+# faults by publishing to the sims' control topics, instead of running its own engine.
+MQTT_MODE = bool(os.environ.get("MQTT_HOST"))
+STATE_FILE = os.environ.get("TWIN_STATE_FILE")
+_mqtt = {"client": None}
+
+
+def _mqtt_client():
+    if _mqtt["client"] is None:
+        from common import mqtt_helpers
+        _mqtt["client"] = mqtt_helpers.connect("localhost", 1883, client_id="dashboard")
+    return _mqtt["client"]
+
+
+def _sim_control_topic(machine: str) -> str | None:
+    """The control topic the given machine's simulator listens on (read from its sim
+    config), so fault buttons can inject over MQTT in compose mode."""
+    cases = _load(USECASES)
+    for case in cases.values():
+        for pair in case.get("devices", []):
+            scfg = _load(ROOT / pair["sim"])
+            if scfg.get("machine") == machine:
+                return scfg.get("control_topic")
+    return None
+
 
 def _faults_for(usecase: str) -> dict:
     """machine -> [applicable fault names] for the use case's devices (injection buttons)."""
@@ -148,7 +174,15 @@ class Handler(BaseHTTPRequestHandler):
                                "cv_states_dir": str(CV_STATES)})
         if self.path == "/api/faults":
             return self._json({"faults": _faults_for(_active_usecase())})
+        if self.path == "/api/mode":
+            return self._json({"mqtt": MQTT_MODE, "state_file": bool(STATE_FILE)})
         if self.path == "/api/state":
+            if STATE_FILE:  # compose mode: read the mirror's shared state.json
+                try:
+                    with open(STATE_FILE, "r", encoding="utf-8") as fh:
+                        return self._json({"running": True, "state": json.load(fh)})
+                except (OSError, ValueError):
+                    return self._json({"running": False, "waiting": True})
             with _engine_lock:
                 if _engine is None:
                     return self._json({"running": False})
@@ -193,10 +227,20 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"running": False})
 
     def _twin_fault(self, payload, clear):
+        machine = payload.get("machine")
+        if MQTT_MODE:  # compose: publish to the sim's control topic over the broker
+            from common import mqtt_helpers
+            topic = _sim_control_topic(machine)
+            if not topic:
+                return self._json({"error": f"no control topic for {machine}"}, 400)
+            msg = {"action": "clear"} if clear else {
+                "action": "inject", "fault": payload.get("fault"),
+                "severity": float(payload.get("severity", 0.7))}
+            mqtt_helpers.publish_json(_mqtt_client(), topic, msg, qos=1)
+            return self._json({"ok": True, "via": "mqtt", "topic": topic})
         with _engine_lock:
             if _engine is None:
                 return self._json({"error": "twin not running"}, 409)
-            machine = payload.get("machine")
             try:
                 if clear:
                     _engine.clear(machine)

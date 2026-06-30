@@ -19,7 +19,8 @@ architecture is demonstrated on two domains:
 | 3 | Edge SLM (Ollama, `edge/slm.py`) | ✅ built |
 | 4 | Central LLM (Ollama, `central/`) | ✅ built |
 | 5 | Twin state + dashboard (`twin/`) | ✅ built |
-| 6 | Containerize | ⬜ next |
+| 6 | Containerize (Docker Compose) | ✅ built |
+| 7 | Experiments & hardening | ⬜ next |
 
 See [`specs/06-implementation-roadmap.md`](./specs/06-implementation-roadmap.md). Newer
 capabilities: [`specs/08`](./specs/08-use-case-selection-ui.md) (use-case selector),
@@ -163,6 +164,27 @@ Live over MQTT instead of the in-process engine (with a broker + sim/edge/centra
 python3 -m twin.run_twin --use-case factory     # mirrors factory/# → twin/state.json
 ```
 
+## Quick start — Phase 6 (Docker Compose)
+
+The honest edge topology: **one process per container** — broker, two simulators, two edge
+agents, the central node, the MQTT state mirror, and the dashboard — brought online with one
+command (spec 06).
+
+```bash
+docker compose up --build            # factory; then open http://localhost:8077
+docker compose -f docker-compose.home.yml up --build   # smart-home topology
+```
+In compose the dashboard runs in **observe mode**: it reads the live state from the mirror's
+shared volume and the **inject/clear buttons publish to the simulators' control topics over
+MQTT** (no in-process engine) — so what you see is the real containerized system. Containers
+find the broker via `MQTT_HOST=mosquitto` (the `connect()` env override; configs still say
+`localhost` for local runs).
+
+Triage/diagnosis default to the **rules** backends, so the stack comes up with **no Ollama
+needed**. To use the models from a container, set the device/central `*_backend` to `slm`/`llm`
+and point it at the host: `OLLAMA_HOST=host.docker.internal:11434` (Ollama on the Windows/host
+machine). Requires the Docker Desktop engine running.
+
 ## Watch the edge SLMs (spec 10)
 
 Each device's SLM triage can export its exact prompt + verdict as a **Context Visualizer**
@@ -198,4 +220,5 @@ common/     MQTT helpers, in-proc bus, cv_export.py (specs 04, 05, 10)
 config/     per-device YAML configs + usecases.yaml / active.yaml
 specs/      design specifications (00–10)
 assets/     architecture-matched stock imagery
+Dockerfile  docker-compose.yml  docker-compose.home.yml  docker/  (spec 06)
 ```

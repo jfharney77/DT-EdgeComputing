@@ -1,0 +1,10 @@
+.git
+**/__pycache__
+*.pyc
+.venv
+venv
+twin/state.json
+twin/cv_states/*.json
+assets
+*.md
+specs

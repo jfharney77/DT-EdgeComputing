@@ -5,13 +5,24 @@ paho-mqtt is imported lazily so that --dry-run paths work with no install.
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Callable, Optional
+
+
+def resolve_host_port(host: str, port: int) -> tuple[str, int]:
+    """Apply the MQTT_HOST / MQTT_PORT env overrides (used by Docker Compose, phase 6).
+
+    Configs name `localhost`; in compose the broker is a service (e.g. `mosquitto`), so
+    every container sets MQTT_HOST=mosquitto and no per-config edits are needed. The env
+    only wins when set, so local runs are unaffected."""
+    return os.environ.get("MQTT_HOST", host), int(os.environ.get("MQTT_PORT", port))
 
 
 def connect(host: str, port: int, client_id: str):
     """Create, connect and return a started paho MQTT client (loop in a thread)."""
     import paho.mqtt.client as mqtt  # lazy import
 
+    host, port = resolve_host_port(host, port)
     client = mqtt.Client(
         mqtt.CallbackAPIVersion.VERSION2, client_id=client_id
     )

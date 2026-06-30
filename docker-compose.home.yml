@@ -1,0 +1,63 @@
+# Phase 6 — the smart-home twin online (spec 06, Use Case 2):
+#   docker compose -f docker-compose.home.yml up --build    then open http://localhost:8077
+#
+# Same pattern as docker-compose.yml (factory) with the home configs: heat-pump HVAC + EV
+# charger → home energy hub. Shares the same image (dt-edge:latest).
+
+x-app: &app
+  build: .
+  image: dt-edge:latest
+  environment:
+    MQTT_HOST: mosquitto
+  depends_on:
+    - mosquitto
+  restart: unless-stopped
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "1883:1883"
+    restart: unless-stopped
+
+  hvac-sim:
+    <<: *app
+    command: python -m sim.run_simulator --config config/hvac.yaml
+
+  evse-sim:
+    <<: *app
+    command: python -m sim.run_simulator --config config/ev_charger.yaml
+
+  edge-hvac:
+    <<: *app
+    command: python -m edge.run_edge --config config/edge-hvac.yaml
+
+  edge-evse:
+    <<: *app
+    command: python -m edge.run_edge --config config/edge-evse.yaml
+
+  central-home:
+    <<: *app
+    command: python -m central.run_central --config config/central-home.yaml
+
+  twin:
+    <<: *app
+    command: python -m twin.run_twin --use-case home --out /data/state.json
+    volumes:
+      - twindata:/data
+
+  dashboard:
+    <<: *app
+    command: python -m twin.dashboard
+    environment:
+      MQTT_HOST: mosquitto
+      TWIN_STATE_FILE: /data/state.json
+    volumes:
+      - twindata:/data
+    ports:
+      - "8077:8077"
+
+volumes:
+  twindata:

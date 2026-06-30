@@ -48,7 +48,10 @@ assets/     architecture-matched stock images + ASSETS.md
   `twin/dashboard.py` (live panels + timeline + central + scorecard + fault buttons, plus
   the spec-08/09/10 selectors), `twin/run_twin.py` (live MQTT mirror). Verify broker-free:
   `python3 -m twin.selftest --use-case factory`.
-- ⬜ **Phase 6 (NEXT)** Docker compose · Phase 3.5 fine-tuning (spec 07) · Phase 7 hardening
+- ✅ **Phase 6** — Docker Compose: `Dockerfile` (one image, all services),
+  `docker-compose.yml` (factory) + `docker-compose.home.yml` (home), `docker/mosquitto.conf`.
+  One process per container; `docker compose up --build` → dashboard on :8077.
+- ⬜ **Phase 7 (NEXT)** experiments & hardening (spec 06) · Phase 3.5 fine-tuning (spec 07)
 
 ## Central node design notes (spec 03)
 - Same transport-agnostic pattern as the edge: `CentralAgent(cfg, publish, clock,
@@ -74,6 +77,18 @@ assets/     architecture-matched stock images + ASSETS.md
   still use MQTT (`twin/run_twin.py`).
 - The dashboard holds one global `_engine` (lock-guarded; the HTTP server is threaded).
   Fault injection calls `sim.inject` directly — no control-topic round-trip in demo mode.
+
+## Docker / compose notes (spec 06)
+- **One image** (`Dockerfile`) for every service; each compose service picks a module via
+  `command:`. Triage/diagnosis default to **rules**, so `docker compose up` needs no Ollama.
+- **MQTT host**: `mqtt_helpers.connect()` honors `MQTT_HOST`/`MQTT_PORT` env (configs keep
+  `localhost`). Compose sets `MQTT_HOST=mosquitto` on every app service.
+- **Dashboard in compose = observe mode** (`MQTT_HOST` set): `/api/state` reads the shared
+  `TWIN_STATE_FILE` (written by the `twin` mirror container to a named volume), and fault
+  buttons publish to each sim's `control_topic` over MQTT (looked up from the sim configs)
+  instead of running an in-process engine. Local runs (no env) keep the in-proc demo engine.
+- Compose validated with `docker compose config`; a full `up` needs the Docker engine
+  running (not available in this WSL distro — Docker Desktop must be started).
 
 ## New capabilities (specs 08–10)
 - **Use-case + model selection** is config-driven: `config/usecases.yaml` registry +

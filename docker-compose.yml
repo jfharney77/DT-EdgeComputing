@@ -1,0 +1,67 @@
+# Phase 6 — the whole factory twin online with one command (spec 06):
+#   docker compose up --build      then open http://localhost:8077
+#
+# Honest edge topology: one process per container — two simulators, two edge agents, the
+# central node, the MQTT state mirror, and the dashboard, all over a Mosquitto broker.
+# Triage/diagnosis default to the rules backends, so no Ollama is required for a clean
+# bring-up (enable the SLM/LLM by setting a device's backend + OLLAMA_HOST — see README).
+#
+# Smart-home topology: `docker compose -f docker-compose.home.yml up --build`.
+
+x-app: &app
+  build: .
+  image: dt-edge:latest
+  environment:
+    MQTT_HOST: mosquitto
+  depends_on:
+    - mosquitto
+  restart: unless-stopped
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "1883:1883"
+    restart: unless-stopped
+
+  mill-sim:
+    <<: *app
+    command: python -m sim.run_simulator --config config/mill.yaml
+
+  pump-sim:
+    <<: *app
+    command: python -m sim.run_simulator --config config/pump.yaml
+
+  edge-01:
+    <<: *app
+    command: python -m edge.run_edge --config config/edge-01.yaml
+
+  edge-02:
+    <<: *app
+    command: python -m edge.run_edge --config config/edge-02.yaml
+
+  central-01:
+    <<: *app
+    command: python -m central.run_central --config config/central-01.yaml
+
+  twin:
+    <<: *app
+    command: python -m twin.run_twin --use-case factory --out /data/state.json
+    volumes:
+      - twindata:/data
+
+  dashboard:
+    <<: *app
+    command: python -m twin.dashboard
+    environment:
+      MQTT_HOST: mosquitto          # fault buttons publish to sim control topics
+      TWIN_STATE_FILE: /data/state.json   # live state from the mirror's shared volume
+    volumes:
+      - twindata:/data
+    ports:
+      - "8077:8077"
+
+volumes:
+  twindata:

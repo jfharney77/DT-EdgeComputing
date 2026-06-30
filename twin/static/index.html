@@ -281,12 +281,26 @@ async function toggleTwin() {
 }
 document.getElementById("twinBtn").onclick = toggleTwin;
 
+async function initTwinMode() {
+  const mode = await api("/api/mode");
+  if (mode.mqtt) {
+    // Compose mode: the twin runs as containers; just observe + inject over MQTT.
+    const f = await api("/api/faults"); FAULTS = f.faults || {};
+    TWIN_RUNNING = true;
+    const btn = document.getElementById("twinBtn");
+    btn.style.display = "none";
+    document.getElementById("twinStatus").textContent = "running (containers)";
+    POLL = setInterval(pollState, 1000); pollState();
+  }
+}
+
 async function init() {
   const m = await api("/api/models");
   MODELS = m.models; OLLAMA = m.ollama_host;
   document.getElementById("ollama").textContent =
     MODELS.length ? `${MODELS.length} Ollama models @ ${OLLAMA}` : `Ollama unreachable @ ${OLLAMA}`;
   load();
+  initTwinMode();
 }
 init();
 </script>
