@@ -40,6 +40,14 @@ class InProcBus:
             if _matches(topic_filter.split("/"), topic.split("/")):
                 callback(topic, payload)
 
+    def unsubscribe(self, callback: Callable) -> int:
+        """Remove every subscription bound to ``callback`` (used by the resilience tests to
+        'kill' a node mid-run). Returns how many were removed. Uses ``==`` so a freshly
+        re-bound method (``obj.method``, a new object each access) still matches."""
+        before = len(self._subs)
+        self._subs = [(f, cb) for f, cb in self._subs if cb != callback]
+        return before - len(self._subs)
+
     def publish(self, topic: str, payload: dict, qos: int = 0, retain: bool = False) -> None:
         self.count += 1
         if retain:

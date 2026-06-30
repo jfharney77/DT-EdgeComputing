@@ -20,7 +20,7 @@ architecture is demonstrated on two domains:
 | 4 | Central LLM (Ollama, `central/`) | ✅ built |
 | 5 | Twin state + dashboard (`twin/`) | ✅ built |
 | 6 | Containerize (Docker Compose) | ✅ built |
-| 7 | Experiments & hardening | ⬜ next |
+| 7 | Experiments & hardening (`experiments/`) | ✅ built |
 
 See [`specs/06-implementation-roadmap.md`](./specs/06-implementation-roadmap.md). Newer
 capabilities: [`specs/08`](./specs/08-use-case-selection-ui.md) (use-case selector),
@@ -185,6 +185,34 @@ needed**. To use the models from a container, set the device/central `*_backend`
 and point it at the host: `OLLAMA_HOST=host.docker.internal:11434` (Ollama on the Windows/host
 machine). Requires the Docker Desktop engine running.
 
+## Phase 7 — experiments & hardening
+
+All broker-free and deterministic (the experiment/resilience harnesses drive the twin on a
+**virtual clock**, so they run fast with no sleeping):
+
+```bash
+# Detection-sensitivity sweep + correlation — tune thresholds, compare backends:
+python3 -m experiments.run_scenarios --use-case factory
+python3 -m experiments.run_scenarios --use-case factory --backends rules,slm --severities 0.2,0.5,1.0
+
+# SLM size/quality vs. latency on the real edge prompt (needs Ollama):
+python3 -m experiments.bench_models --models llama3.2,qwen2.5,llama3.1:8b --runs 3
+
+# Resilience — kill central/edge mid-run; edges keep triaging fire-and-forget:
+python3 -m experiments.resilience --use-case factory
+```
+
+**Hardened broker (auth + TLS).** Generate secrets, then layer the secure overlay:
+```bash
+scripts/gen_broker_secrets.sh                         # self-signed CA + server cert + docker/passwd
+MQTT_USERNAME=twin MQTT_PASSWORD=twinpass \
+  docker compose -f docker-compose.yml -f docker-compose.secure.yml up --build
+```
+This switches Mosquitto to a TLS-only listener (8883, no anonymous, password file). Every
+service connects with TLS + credentials via the `mqtt_helpers` env overrides
+(`MQTT_TLS`, `MQTT_CA`, `MQTT_USERNAME`/`MQTT_PASSWORD`) — all off by default so local runs
+stay plaintext/anonymous. Certs and the password file live in `docker/` and are gitignored.
+
 ## Watch the edge SLMs (spec 10)
 
 Each device's SLM triage can export its exact prompt + verdict as a **Context Visualizer**
@@ -219,6 +247,8 @@ twin/       state mirror + engine + dashboard + cv_states/ (specs 05, 08–10)
 common/     MQTT helpers, in-proc bus, cv_export.py (specs 04, 05, 10)
 config/     per-device YAML configs + usecases.yaml / active.yaml
 specs/      design specifications (00–10)
+experiments/ scenario sweep + model benchmark + resilience harnesses (phase 7)
+scripts/    gen_broker_secrets.sh (phase 7 broker auth+TLS)
 assets/     architecture-matched stock imagery
-Dockerfile  docker-compose.yml  docker-compose.home.yml  docker/  (spec 06)
+Dockerfile  docker-compose.yml  docker-compose.home.yml  docker-compose.secure.yml  docker/
 ```

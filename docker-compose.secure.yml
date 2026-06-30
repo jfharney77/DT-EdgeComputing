@@ -1,0 +1,54 @@
+# Hardening overlay (phase 7): password auth + TLS. Layer it on the base stack:
+#
+#   scripts/gen_broker_secrets.sh                       # once: certs + docker/passwd
+#   MQTT_USERNAME=twin MQTT_PASSWORD=twinpass \
+#     docker compose -f docker-compose.yml -f docker-compose.secure.yml up --build
+#
+# Switches the broker to the TLS-only secure config (8883, no anonymous) and points every
+# app service at it with TLS + credentials via the mqtt_helpers env overrides. The
+# self-signed CA is trusted via MQTT_CA; MQTT_TLS_INSECURE=1 skips hostname checks (dev).
+
+x-secure: &secure
+  environment:
+    MQTT_HOST: mosquitto
+    MQTT_PORT: "8883"
+    MQTT_TLS: "1"
+    MQTT_CA: /certs/ca.crt
+    MQTT_TLS_INSECURE: "1"
+    MQTT_USERNAME: ${MQTT_USERNAME:-twin}
+    MQTT_PASSWORD: ${MQTT_PASSWORD:-twinpass}
+  volumes:
+    - ./docker/certs:/certs:ro
+
+services:
+  mosquitto:
+    volumes:
+      - ./docker/mosquitto-secure.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./docker/passwd:/mosquitto/config/passwd:ro
+      - ./docker/certs:/mosquitto/certs:ro
+    ports:
+      - "8883:8883"
+
+  mill-sim:   { <<: *secure }
+  pump-sim:   { <<: *secure }
+  edge-01:    { <<: *secure }
+  edge-02:    { <<: *secure }
+  central-01: { <<: *secure }
+  twin:
+    <<: *secure
+    volumes:
+      - twindata:/data
+      - ./docker/certs:/certs:ro
+  dashboard:
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "8883"
+      MQTT_TLS: "1"
+      MQTT_CA: /certs/ca.crt
+      MQTT_TLS_INSECURE: "1"
+      MQTT_USERNAME: ${MQTT_USERNAME:-twin}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-twinpass}
+      TWIN_STATE_FILE: /data/state.json
+    volumes:
+      - twindata:/data
+      - ./docker/certs:/certs:ro

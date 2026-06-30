@@ -9,6 +9,10 @@ venv/
 state.json
 twin/cv_states/*.json
 
+# Broker secrets (phase 7) — generate locally, never commit
+docker/certs/
+docker/passwd
+
 # OS / editor
 .DS_Store
 .idea/

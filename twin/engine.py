@@ -38,7 +38,8 @@ def _load(path: str) -> dict:
 
 class TwinEngine:
     def __init__(self, use_case: str, tick_hz: float = 2.0,
-                 edge_backend: str | None = None, central_backend: str | None = None):
+                 edge_backend: str | None = None, central_backend: str | None = None,
+                 clock=None):
         cases = _load("config/usecases.yaml")
         if use_case not in cases:
             raise ValueError(f"unknown use case '{use_case}'")
@@ -46,14 +47,20 @@ class TwinEngine:
         self.use_case = use_case
         self.root = case["root"]
         self.period = 1.0 / tick_hz
+        # Optional injected clock: when set (e.g. by the experiment harness), it is shared
+        # by the state mirror, edges, and central, so a caller can drive virtual time via
+        # step_once() — fast and deterministic, no real sleeping. None ⇒ wall clock.
+        self._clock = clock
+        ck = {"clock": clock} if clock is not None else {}
 
         self.bus = InProcBus()
-        self.state = TwinState(self.root, use_case)
+        self.state = TwinState(self.root, use_case, **ck)
         self.bus.subscribe(f"{self.root}/#", self.state.apply)
 
         # Simulators + edge agents, one per device pair.
         self.sims: dict[str, MachineSimulator] = {}   # machine -> sim
         self._sim_topics: list[tuple] = []            # (sim, publish_topic)
+        self.edges: list[EdgeAgent] = []
         for pair in case["devices"]:
             sim_cfg = load_config(pair["sim"])
             sim = MachineSimulator(sim_cfg)
@@ -63,7 +70,8 @@ class TwinEngine:
             edge_cfg = load_config(pair["edge"])
             edge_cfg["triage_interval_s"] = edge_cfg.get("demo_triage_interval_s", 1)
             classify = slm.build_classifier(edge_cfg, backend=edge_backend)
-            agent = EdgeAgent(edge_cfg, self.bus.publish, classify=classify)
+            agent = EdgeAgent(edge_cfg, self.bus.publish, classify=classify, **ck)
+            self.edges.append(agent)
             t = agent.topics
             self.bus.subscribe(t["telemetry"], agent.on_telemetry)
             self.bus.subscribe(t["control"], agent.on_control)
@@ -73,7 +81,7 @@ class TwinEngine:
         ccfg = load_config(_CENTRAL_FOR_ROOT[self.root])
         diagnose = llm.make_llm_diagnoser(ccfg) if (central_backend or
                    ccfg.get("diagnosis_backend")) == "llm" else None
-        self.central = CentralAgent(ccfg, self.bus.publish, diagnose=diagnose)
+        self.central = CentralAgent(ccfg, self.bus.publish, diagnose=diagnose, **ck)
         self.bus.subscribe(f"{self.root}/escalation", self.central.on_escalation)
         self.bus.subscribe(topics.telemetry_wildcard(self.root), self.central.on_telemetry)
 
@@ -92,10 +100,15 @@ class TwinEngine:
         return self.state.snapshot()
 
     # --------------------------------------------------------------------- loop
+    def step_once(self) -> None:
+        """Publish one sample from every simulator — driving the whole chain once. Used by
+        the background loop (real time) and by harnesses that drive virtual time."""
+        for sim, topic in self._sim_topics:
+            self.bus.publish(topic, sim.step(), qos=0)
+
     def _run(self) -> None:
         while not self._stop.is_set():
-            for sim, topic in self._sim_topics:
-                self.bus.publish(topic, sim.step(), qos=0)
+            self.step_once()
             self._stop.wait(self.period)
 
     def start(self) -> None:
