@@ -13,7 +13,7 @@ import random
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional
 
 from . import faults
 
@@ -40,13 +40,17 @@ class ActiveFault:
 @dataclass
 class MachineSimulator:
     config: dict
+    # Injected clock (spec 13 R2): defaults to the wall clock, but a harness can pass a
+    # virtual clock so runs are fully reproducible and ramp-onset faults advance under
+    # stepped virtual time (not real seconds).
+    clock: Callable[[], float] = time.monotonic
     _rng: random.Random = field(init=False)
     _start: float = field(init=False)
     _fault: Optional[ActiveFault] = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self._rng = random.Random(self.config.get("seed"))
-        self._start = time.monotonic()
+        self._start = self.clock()
 
     # --- fault control (driven by MQTT control messages or the CLI) ---------
     def inject(self, name: str, severity: float = 0.5,
@@ -60,7 +64,7 @@ class MachineSimulator:
             target_severity=max(0.0, min(1.0, severity)),
             onset=onset,
             duration_s=duration_s,
-            started_at=time.monotonic(),
+            started_at=self.clock(),
         )
 
     def clear(self) -> None:
@@ -68,7 +72,7 @@ class MachineSimulator:
 
     # --- per-tick sample generation -----------------------------------------
     def step(self) -> dict:
-        now = time.monotonic()
+        now = self.clock()
         t = now - self._start
         # Shared workload signal in [0, 1] — a slow duty cycle for the line.
         workload = 0.5 + 0.5 * math.sin(2 * math.pi * t / 50.0)

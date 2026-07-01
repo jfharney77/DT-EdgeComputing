@@ -12,6 +12,7 @@ for the trend computation (reused so the dashboard's trend matches the edge's).
 """
 from __future__ import annotations
 
+import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -74,6 +75,9 @@ class TwinState:
         self.root = root
         self.use_case = use_case
         self.clock = clock
+        # The engine thread writes via apply() while the dashboard's HTTP thread reads via
+        # snapshot(); this lock makes each a consistent, non-interleaved operation (spec 13 R1).
+        self._lock = threading.Lock()
         self.machines: dict[str, _MachineView] = {}
         self.last_diagnosis: dict | None = None
         self.events: deque = deque(maxlen=MAX_EVENTS)
@@ -89,6 +93,10 @@ class TwinState:
 
     # --------------------------------------------------------------------- ingest
     def apply(self, topic: str, payload: dict) -> None:
+        with self._lock:
+            self._apply_locked(topic, payload)
+
+    def _apply_locked(self, topic: str, payload: dict) -> None:
         self.msg_count += 1
         if topic.endswith("/telemetry"):
             self._on_telemetry(payload)
@@ -175,6 +183,10 @@ class TwinState:
 
     # --------------------------------------------------------------------- output
     def snapshot(self) -> dict:
+        with self._lock:                     # consistent read vs. the engine thread (spec 13 R1)
+            return self._snapshot_locked()
+
+    def _snapshot_locked(self) -> dict:
         machines = {}
         active_faults = []
         for name, mv in self.machines.items():

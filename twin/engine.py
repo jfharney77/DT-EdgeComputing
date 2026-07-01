@@ -61,9 +61,10 @@ class TwinEngine:
         self.sims: dict[str, MachineSimulator] = {}   # machine -> sim
         self._sim_topics: list[tuple] = []            # (sim, publish_topic)
         self.edges: list[EdgeAgent] = []
+        sim_clock = clock or time.monotonic  # sims share the (virtual or wall) clock (spec 13)
         for pair in case["devices"]:
             sim_cfg = load_config(pair["sim"])
-            sim = MachineSimulator(sim_cfg)
+            sim = MachineSimulator(sim_cfg, clock=sim_clock)
             self.sims[sim_cfg["machine"]] = sim
             self._sim_topics.append((sim, sim_cfg["publish_topic"]))
 

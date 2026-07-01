@@ -106,7 +106,11 @@ assets/     architecture-matched stock images + ASSETS.md
 ## Experiments / hardening notes (phase 7)
 - The harnesses drive `TwinEngine` on an **injected virtual clock** + `step_once()` (no
   thread, no sleeping) → fast + deterministic. `TwinEngine(use_case, clock=lambda: t)`
-  shares the clock with the state mirror, edges, and central.
+  shares the clock with the state mirror, edges, central, **and the simulators** (spec 13),
+  so ramp-onset faults advance under virtual time. `MachineSimulator(cfg, clock=...)` too.
+- `TwinState` is **thread-safe** (spec 13 R1): `apply()`/`snapshot()` run under a lock so the
+  engine thread and the dashboard's HTTP thread can't interleave. `InProcBus` isolates each
+  subscriber's exceptions so one failure doesn't abort delivery.
 - `InProcBus.unsubscribe(cb)` 'kills' a node; it compares with `==` (bound methods are `==`
   but never `is`, so a freshly re-bound `obj.method` still matches — earlier `is` bug).
 - Security env (`mqtt_helpers.connect`): `MQTT_USERNAME/PASSWORD`, `MQTT_TLS`, `MQTT_CA`,

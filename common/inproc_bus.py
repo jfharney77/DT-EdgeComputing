@@ -11,6 +11,7 @@ MQTT via common/mqtt_helpers.py.
 """
 from __future__ import annotations
 
+import sys
 from typing import Callable
 
 
@@ -51,8 +52,15 @@ class InProcBus:
     def publish(self, topic: str, payload: dict, qos: int = 0, retain: bool = False) -> None:
         self.count += 1
         if retain:
+            # Bounded by the (small, fixed) set of retained topics in this deployment.
             self.retained[topic] = payload
         parts = topic.split("/")
         for filt, cb in list(self._subs):
             if _matches(filt, parts):
-                cb(topic, payload)
+                # Isolate subscribers (spec 13 R3): one failing handler must not abort
+                # delivery to the others — mirrors a real broker's independent deliveries.
+                try:
+                    cb(topic, payload)
+                except Exception as exc:  # noqa: BLE001 — deliberately broad
+                    print(f"[inproc_bus] subscriber error on {topic}: "
+                          f"{type(exc).__name__}: {exc}", file=sys.stderr)
