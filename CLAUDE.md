@@ -29,9 +29,12 @@ sim/        physical-process simulator (spec 01)        — Phase 1 ✅
 edge/       edge agent: rules + Ollama SLM (specs 02,09,10) — Phase 2,3 ✅
 central/    central node: correlation + diagnosis + control push (spec 03) — Phase 4 ✅
 twin/       state mirror + in-proc engine + dashboard (specs 05,08–10) — Phase 5 ✅
+finetune/   dataset export + QLoRA + eval + Modelfiles (spec 07) — Phase 3.5 ✅
+experiments/ scenario sweep + model benchmark + resilience harnesses — Phase 7 ✅
 common/     mqtt_helpers.py, topics.py, inproc_bus.py, cv_export.py (specs 04,05,10)
 config/     per-device + central YAML + usecases.yaml/active.yaml
 specs/      00–10 design specs (00 architecture … 07 fine-tuning, 08–10 UI/SLM/cv)
+docker*     Dockerfile + compose (factory/home/secure) + docker/ — Phase 6 ✅
 assets/     architecture-matched stock images + ASSETS.md
 ```
 
@@ -56,7 +59,12 @@ assets/     architecture-matched stock images + ASSETS.md
   (sensitivity sweep + correlation), `bench_models.py` (SLM latency/quality), `resilience.py`
   (kill central/edge mid-run). Hardening: broker auth + TLS via `mqtt_helpers` env,
   `docker/mosquitto-secure.conf`, `docker-compose.secure.yml`, `scripts/gen_broker_secrets.sh`.
-- ⬜ **Phase 3.5 (optional, NEXT)** fine-tuning the edge SLMs (spec 07)
+- ✅ **Phase 3.5** — fine-tuning tooling (`finetune/`, spec 07): `export_dataset.py`
+  (twin → per-asset instruction JSONL, ground-truth labels, seed-split), `evaluate.py`
+  (base vs tuned on held-out test: precision/recall, false-alarm, JSON-validity, latency),
+  `train_qlora.py` (Unsloth QLoRA recipe — needs GPU), `Modelfile.{mill,pump,hvac,evse}`,
+  `finetune/README.md`. Export + eval run with no GPU; training/promotion documented.
+- **Roadmap Phases 1–7 + 3.5 all built.** Remaining: open improvements (see `CRITICISMS.md`).
 
 ## Central node design notes (spec 03)
 - Same transport-agnostic pattern as the edge: `CentralAgent(cfg, publish, clock,

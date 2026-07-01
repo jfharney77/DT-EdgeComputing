@@ -1,0 +1,7 @@
+# Serve the fine-tuned heat-pump HVAC triage adapter (spec 07 R4).
+#   ollama create hvac-triage -f finetune/Modelfile.hvac
+#   # edge config:  model: "hvac-triage"
+FROM llama3.2
+ADAPTER ./adapters/hvac-triage.gguf
+SYSTEM "You are an on-device controller for a hvac; triage its health and manage its energy use within the limits you are given. You only have this appliance's data. Respond only with the JSON verdict schema."
+PARAMETER temperature 0

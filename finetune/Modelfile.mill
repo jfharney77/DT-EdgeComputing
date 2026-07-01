@@ -1,0 +1,9 @@
+# Serve the fine-tuned CNC-mill triage adapter on the base SLM (spec 07 R4).
+#   ollama create cnc_mill-triage -f finetune/Modelfile.mill
+#   # then set the edge config:  model: "cnc_mill-triage"   (spec 02, config-only)
+# The ADAPTER path is what finetune/train_qlora.py exports (adjust the filename to the
+# actual GGUF it writes under finetune/adapters/).
+FROM llama3.2
+ADAPTER ./adapters/cnc_mill-triage.gguf
+SYSTEM "You are an on-device maintenance triage agent for a cnc_mill. You only have this machine's data. Respond only with the JSON verdict schema."
+PARAMETER temperature 0

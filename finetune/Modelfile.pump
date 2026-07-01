@@ -1,0 +1,7 @@
+# Serve the fine-tuned hydraulic-pump triage adapter (spec 07 R4).
+#   ollama create hydraulic_pump-triage -f finetune/Modelfile.pump
+#   # edge config:  model: "hydraulic_pump-triage"
+FROM llama3.2
+ADAPTER ./adapters/hydraulic_pump-triage.gguf
+SYSTEM "You are an on-device maintenance triage agent for a hydraulic_pump. You only have this machine's data. Respond only with the JSON verdict schema."
+PARAMETER temperature 0

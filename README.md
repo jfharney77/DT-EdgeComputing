@@ -213,6 +213,22 @@ service connects with TLS + credentials via the `mqtt_helpers` env overrides
 (`MQTT_TLS`, `MQTT_CA`, `MQTT_USERNAME`/`MQTT_PASSWORD`) — all off by default so local runs
 stay plaintext/anonymous. Certs and the password file live in `docker/` and are gitignored.
 
+## Phase 3.5 — fine-tuning the edge SLMs (optional, spec 07)
+
+When the base SLM under-performs (the benchmark shows `llama3.2` mis-calling anomalies),
+fine-tune a small per-asset adapter. The dataset export and evaluation run **now, no GPU**;
+QLoRA training needs a GPU. Full workflow in [`finetune/README.md`](./finetune/README.md).
+
+```bash
+# 1. Export a per-asset instruction dataset from the twin (exact edge prompt → ground-truth verdict):
+python3 -m finetune.export_dataset --edge-config config/edge-01.yaml --sim-config config/mill.yaml
+# 2. (GPU) QLoRA train + export a GGUF adapter, then: ollama create cnc_mill-triage -f finetune/Modelfile.mill
+# 3. Evaluate base vs tuned on the held-out test split (precision/recall, false-alarm, JSON validity):
+python3 -m finetune.evaluate --asset cnc_mill --models llama3.2,cnc_mill-triage --limit 60
+```
+Promotion is config-only: set the edge `model:` to the tuned model. The rule fallback still
+applies if it ever emits invalid JSON.
+
 ## Watch the edge SLMs (spec 10)
 
 Each device's SLM triage can export its exact prompt + verdict as a **Context Visualizer**
@@ -248,6 +264,7 @@ common/     MQTT helpers, in-proc bus, cv_export.py (specs 04, 05, 10)
 config/     per-device YAML configs + usecases.yaml / active.yaml
 specs/      design specifications (00–10)
 experiments/ scenario sweep + model benchmark + resilience harnesses (phase 7)
+finetune/   dataset export + QLoRA + eval + Modelfiles (spec 07, phase 3.5)
 scripts/    gen_broker_secrets.sh (phase 7 broker auth+TLS)
 assets/     architecture-matched stock imagery
 Dockerfile  docker-compose.yml  docker-compose.home.yml  docker-compose.secure.yml  docker/

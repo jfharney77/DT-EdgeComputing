@@ -1,0 +1,7 @@
+# Serve the fine-tuned EV-charger triage adapter (spec 07 R4).
+#   ollama create ev_charger-triage -f finetune/Modelfile.evse
+#   # edge config:  model: "ev_charger-triage"
+FROM llama3.2
+ADAPTER ./adapters/ev_charger-triage.gguf
+SYSTEM "You are an on-device controller for an ev_charger; triage its health and manage its energy use within the limits you are given. You only have this appliance's data. Respond only with the JSON verdict schema."
+PARAMETER temperature 0

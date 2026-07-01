@@ -13,6 +13,11 @@ twin/cv_states/*.json
 docker/certs/
 docker/passwd
 
+# Fine-tuning artifacts (phase 3.5) — generated locally
+finetune/data/
+finetune/adapters/
+finetune/outputs/
+
 # OS / editor
 .DS_Store
 .idea/
