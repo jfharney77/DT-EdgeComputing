@@ -16,7 +16,7 @@ import argparse
 import statistics
 import time
 
-from edge import slm
+from common import ollama, prompts, verdict
 from edge.run_edge import load_config
 
 DEFAULT_MODELS = ["llama3.2", "qwen2.5", "llama3.1:8b"]
@@ -35,14 +35,14 @@ def _fixed_input(edge_cfg: dict):
 
 def bench_model(model: str, host: str, edge_cfg: dict, runs: int, timeout: float) -> dict:
     cfg = {**edge_cfg, "model": model, "ollama_host": host}
-    system = slm._system_prompt(cfg)
+    system = prompts.edge_system_prompt(cfg)
     latest, trends, eff, causes = _fixed_input(edge_cfg)
-    user = slm._render_window(latest, trends, eff, causes)
+    user = prompts.render_window(latest, trends, eff, causes)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
     # One untimed warmup so model-load time doesn't pollute the latency numbers.
     try:
-        slm._call_ollama(host, model, messages, timeout)
+        ollama.chat(host, model, messages, timeout)
     except Exception as exc:
         return {"model": model, "error": f"{type(exc).__name__}: {exc}"}
 
@@ -50,11 +50,11 @@ def bench_model(model: str, host: str, edge_cfg: dict, runs: int, timeout: float
     for _ in range(runs):
         t0 = time.perf_counter()
         try:
-            raw = slm._call_ollama(host, model, messages, timeout)
+            raw = ollama.chat(host, model, messages, timeout)
         except Exception as exc:
             return {"model": model, "error": f"{type(exc).__name__}: {exc}"}
         times.append(time.perf_counter() - t0)
-        v = slm._coerce_verdict(raw)
+        v = verdict.coerce(raw)
         if v is not None:
             valid += 1
             last_verdict = v
@@ -66,7 +66,7 @@ def bench_model(model: str, host: str, edge_cfg: dict, runs: int, timeout: float
         "p50_s": round(statistics.median(times), 2),
         "verdict": (f"{last_verdict['state']} ({last_verdict['confidence']})"
                     if last_verdict else "—"),
-        "window_tokens": slm.context_window_for(model),
+        "window_tokens": ollama.context_window_for(model),
     }
 
 
@@ -79,8 +79,8 @@ def main() -> int:
     ap.add_argument("--edge-config", default="config/edge-01.yaml")
     args = ap.parse_args()
 
-    host = slm.default_ollama_host()
-    available = set(slm.list_models(host))
+    host = ollama.default_host()
+    available = set(ollama.list_models(host))
     requested = [m.strip() for m in args.models.split(",") if m.strip()]
     edge_cfg = load_config(args.edge_config)
 

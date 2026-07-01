@@ -17,13 +17,9 @@ broker and no model.
 from __future__ import annotations
 
 import json
-import urllib.error
 from typing import Callable, List
 
-from edge.slm import _call_ollama, context_window_for, default_ollama_host
-
-VALID_SCOPES = {"single_machine", "line_wide"}
-VALID_SEVERITY = {"low", "medium", "high"}
+from common import diagnosis, ollama
 
 
 # ------------------------------------------------------------------ relationships
@@ -142,34 +138,12 @@ def _user_prompt(escalation: dict, correlated: List[dict], relationships: dict) 
             + json.dumps(payload, indent=2, default=str))
 
 
-def _coerce(raw: str, escalation: dict, correlated: List[dict], relationships: dict) -> dict | None:
-    try:
-        d = json.loads(raw)
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(d, dict) or d.get("scope") not in VALID_SCOPES:
-        return None
-    try:
-        conf = round(max(0.0, min(1.0, float(d.get("confidence", 0.6)))), 2)
-    except (TypeError, ValueError):
-        conf = 0.6
-    sev = d.get("severity")
-    updates = d.get("threshold_updates")
-    return {
-        "root_cause": str(d.get("root_cause") or "unspecified")[:300],
-        "confidence": conf,
-        "scope": d["scope"],
-        "correlated_devices": d.get("correlated_devices")
-            or sorted({escalation["device_id"], *(c["device_id"] for c in correlated)}),
-        "recommended_action": str(d.get("recommended_action") or "")[:500],
-        "severity": sev if sev in VALID_SEVERITY else "medium",
-        "threshold_updates": updates if isinstance(updates, dict) else {},
-        "explanation": str(d.get("explanation") or "")[:600],
-    }
+def _default_devices(escalation: dict, correlated: List[dict]) -> list[str]:
+    return sorted({escalation["device_id"], *(c["device_id"] for c in correlated)})
 
 
 def make_llm_diagnoser(cfg: dict) -> Callable:
-    host = cfg.get("ollama_host") or default_ollama_host()
+    host = cfg.get("ollama_host") or ollama.default_host()
     model = cfg.get("model", "llama3.1:8b")
     timeout = cfg.get("llm_timeout_s", 60)
     system = _system_prompt(cfg)
@@ -180,10 +154,10 @@ def make_llm_diagnoser(cfg: dict) -> Callable:
         result = None
         for _ in range(2):
             try:
-                raw = _call_ollama(host, model, messages, timeout)
-            except (urllib.error.URLError, OSError, KeyError, ValueError):
+                raw = ollama.chat(host, model, messages, timeout)
+            except ollama.CALL_ERRORS:
                 break
-            result = _coerce(raw, escalation, correlated, relationships)
+            result = diagnosis.coerce(raw, _default_devices(escalation, correlated))
             if result is not None:
                 break
         if result is None:  # the deterministic engine is the safety net
@@ -193,4 +167,4 @@ def make_llm_diagnoser(cfg: dict) -> Callable:
     return diagnose
 
 
-__all__ = ["rule_diagnose", "make_llm_diagnoser", "context_window_for"]
+__all__ = ["rule_diagnose", "make_llm_diagnoser"]

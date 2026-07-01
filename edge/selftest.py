@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import itertools
 
+from common import ollama
 from edge import slm
 from edge.edge_agent import EdgeAgent
 from edge.run_edge import load_config
@@ -43,7 +44,7 @@ def main() -> int:
     classify = slm.build_classifier(edge_cfg, backend=args.backend, cv_export=args.cv_export)
     if args.backend == "slm":
         print(f"[selftest] SLM backend: model={edge_cfg.get('model')} "
-              f"host={edge_cfg.get('ollama_host') or slm.default_ollama_host()} "
+              f"host={edge_cfg.get('ollama_host') or ollama.default_host()} "
               f"(falls back to rules on failure)")
 
     captured = {"status": [], "escalation": [], "peer": []}

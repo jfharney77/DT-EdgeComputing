@@ -20,7 +20,8 @@ import json
 import os
 from collections import deque
 
-from edge import rules, slm
+from common import prompts, verdict
+from edge import rules
 from edge.run_edge import load_config
 from sim.machine_simulator import MachineSimulator
 from sim.faults import FAULTS, applies_to
@@ -48,8 +49,7 @@ def derive_label(fault: str | None, severity: float, watch: float, anomaly: floa
     (escalate on ANOMALY). Teaching the *severity → state* mapping is what lets a tuned
     model detect earlier/steadier than the threshold rules."""
     if not fault or severity < watch:
-        return {"state": "NORMAL", "confidence": 0.9, "summary": "all sensors within normal range",
-                "suspected_cause": None, "recommend_escalate": False}
+        return verdict.normal()
     cause = FAULT_CAUSE.get(fault, fault.replace("_", " "))
     if severity < anomaly:
         return {"state": "WATCH", "confidence": round(0.45 + 0.2 * severity, 2),
@@ -75,13 +75,13 @@ def _example(edge_cfg: dict, window: deque, fault: str | None, severity: float,
     rules_eff = {s: dict(r) for s, r in edge_cfg["rules"].items()}
     latest = window[-1]
     trends = rules.compute_trends(list(window), rules_eff.keys())
-    user = slm._render_window(latest, trends, rules_eff, edge_cfg.get("cause_map", {}))
-    system = slm._system_prompt(edge_cfg)
-    verdict = derive_label(fault, severity, watch, anomaly)
+    user = prompts.render_window(latest, trends, rules_eff, edge_cfg.get("cause_map", {}))
+    system = prompts.edge_system_prompt(edge_cfg)
+    label = derive_label(fault, severity, watch, anomaly)
     return {"messages": [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
-        {"role": "assistant", "content": json.dumps(verdict)},
+        {"role": "assistant", "content": json.dumps(label)},
     ]}
 
 

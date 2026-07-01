@@ -150,9 +150,12 @@ broker (`docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto`). See RE
   stay testable without a broker.
 - **Config-driven engines.** Adding a machine/appliance = a new YAML config (+ fault
   profiles in `sim/faults.py` if it has new failure modes). No engine edits.
-- **One verdict schema** across rules and (future) SLM:
+- **One verdict schema** across rules and SLM:
   `{state: NORMAL|WATCH|ANOMALY, confidence, summary, suspected_cause, recommend_escalate}`.
-  Phase 3 must keep this schema so the swap is drop-in.
+  Defined once in `common/verdict.py` (spec 12); the central diagnosis schema in
+  `common/diagnosis.py`. **Shared core (spec 12):** `common/ollama.py` (the one Ollama HTTP
+  client), `common/prompts.py` (edge prompt = train==inference), `common/jsonio.py` (atomic
+  writes). Do not re-implement these per module or import `_`-private names across packages.
 - **`_ground_truth`** is emitted by the simulator on every sample (active fault +
   severity). The edge agent must IGNORE it (strip before any model sees it); it's
   only for dashboards/eval and for generating fine-tuning labels (spec 07).

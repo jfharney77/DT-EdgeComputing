@@ -17,7 +17,7 @@ import json
 import statistics
 import time
 
-from edge import slm
+from common import ollama, verdict as verdict_mod
 
 
 def _is_positive(verdict: dict) -> bool:
@@ -30,7 +30,7 @@ def evaluate_model(model: str, host: str, examples: list[dict], timeout: float) 
     times: list[float] = []
     # warmup (model load) — untimed
     try:
-        slm._call_ollama(host, model, examples[0]["messages"][:2], timeout)
+        ollama.chat(host, model, examples[0]["messages"][:2], timeout)
     except Exception as exc:
         return {"model": model, "error": f"{type(exc).__name__}: {exc}"}
 
@@ -39,12 +39,12 @@ def evaluate_model(model: str, host: str, examples: list[dict], timeout: float) 
         gold = json.loads(msgs[-1]["content"])
         t0 = time.perf_counter()
         try:
-            raw = slm._call_ollama(host, model, msgs[:2], timeout)
+            raw = ollama.chat(host, model, msgs[:2], timeout)
         except Exception as exc:
             return {"model": model, "error": f"{type(exc).__name__}: {exc}"}
         times.append(time.perf_counter() - t0)
 
-        pred = slm._coerce_verdict(raw)
+        pred = verdict_mod.coerce(raw)
         if pred is None:
             # invalid JSON counts as a miss on whatever gold expected
             pred = {"state": "NORMAL", "recommend_escalate": False}
@@ -109,7 +109,7 @@ def main() -> int:
         step = max(1, len(examples) // args.limit)
         examples = examples[::step][:args.limit]
 
-    host = slm.default_ollama_host()
+    host = ollama.default_host()
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     print(f"# Fine-tuning evaluation — asset: {args.asset}  ({len(examples)} held-out examples)")
     print(f"Ollama: {host}\n")

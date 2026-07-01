@@ -28,7 +28,7 @@ def compute_trends(window: List[dict], sensor_names: Iterable[str]) -> Dict[str,
     return trends
 
 
-def _sensor_state(value: float, direction: str, warn: float, alarm: float) -> str:
+def sensor_state(value: float, direction: str, warn: float, alarm: float) -> str:
     if direction == "high":
         if value >= alarm:
             return "ANOMALY"
@@ -51,7 +51,7 @@ def classify(latest: dict, trends: Dict[str, str], rules: dict,
         v = latest.get(s)
         if v is None:
             continue
-        st = _sensor_state(v, r["direction"], r["warn"], r["alarm"])
+        st = sensor_state(v, r["direction"], r["warn"], r["alarm"])
         if STATE_ORDER[st] > 0:
             flagged.append((s, st, v, r["direction"], r["alarm"]))
         if STATE_ORDER[st] > STATE_ORDER[worst]:

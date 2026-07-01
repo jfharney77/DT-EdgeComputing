@@ -17,7 +17,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Callable
 
-from common.cv_export import _atomic_write_json
+from common.jsonio import atomic_write_json
 from edge import rules
 
 MAX_EVENTS = 50
@@ -210,4 +210,4 @@ class TwinState:
         }
 
     def write(self, path: str) -> None:
-        _atomic_write_json(path, self.snapshot())
+        atomic_write_json(path, self.snapshot())

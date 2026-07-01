@@ -24,6 +24,7 @@ from pathlib import Path
 
 import yaml
 
+from common import ollama
 from edge import slm
 from sim import faults as sim_faults
 from twin.engine import TwinEngine
@@ -166,8 +167,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/active":
             return self._json({"use_case": _active_usecase()})
         if self.path == "/api/models":
-            return self._json({"models": slm.list_models(),
-                               "ollama_host": slm.default_ollama_host()})
+            return self._json({"models": ollama.list_models(),
+                               "ollama_host": ollama.default_host()})
         if self.path == "/api/devices":
             uc = _active_usecase()
             return self._json({"use_case": uc, "devices": _devices(uc),
@@ -296,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> int:
     port = int(os.environ.get("DASHBOARD_PORT", "8077"))
     srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print(f"[dashboard] http://localhost:{port}  (Ollama: {slm.default_ollama_host()})")
+    print(f"[dashboard] http://localhost:{port}  (Ollama: {ollama.default_host()})")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

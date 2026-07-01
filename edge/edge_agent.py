@@ -210,7 +210,7 @@ class EdgeAgent:
         worst, worst_margin = None, -1.0
         for s, r in eff.items():
             v = latest.get(s)
-            if v is None or rules._sensor_state(v, r["direction"], r["warn"], r["alarm"]) == "NORMAL":
+            if v is None or rules.sensor_state(v, r["direction"], r["warn"], r["alarm"]) == "NORMAL":
                 continue
             a = r["alarm"]
             margin = ((v - a) / abs(a) if r["direction"] == "high" else (a - v) / abs(a)) if a else 0.0
