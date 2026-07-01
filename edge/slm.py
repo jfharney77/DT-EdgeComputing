@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Callable, Dict
 
-from common import ollama, prompts, verdict
+from common import obs, ollama, prompts, verdict
 from edge import rules
+
+_LOG = obs.get_logger("edge.slm")
 
 
 # ------------------------------------------------------------------ factory builder
@@ -39,18 +42,24 @@ def make_slm_classifier(cfg: dict, cv_writer: Callable | None = None) -> Callabl
         messages = [{"role": "system", "content": system},
                     {"role": "user", "content": user}]
 
+        obs.metrics.incr("edge_triage_total")
         result = None
         assistant = ""
         for _ in range(2):  # one call + one retry
             try:
+                t0 = time.perf_counter()
                 assistant = ollama.chat(host, model, messages, timeout)
-            except ollama.CALL_ERRORS:
+                obs.metrics.observe("edge_slm_latency", time.perf_counter() - t0)
+            except ollama.CALL_ERRORS as exc:
+                _LOG.warning("SLM call failed (%s: %s) — will fall back to rules",
+                             type(exc).__name__, exc)
                 break  # unreachable / bad response → fall back to rules
             result = verdict.coerce(assistant)
             if result is not None:
                 break
 
         if result is None:  # fallback: deterministic rule engine never goes away
+            obs.metrics.incr("edge_model_fallback_total")   # surfaced, not swallowed (R6)
             result = rules.classify(latest, trends, rules_eff, cause_map)
             assistant = json.dumps(result)
 

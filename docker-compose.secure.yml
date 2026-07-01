@@ -5,8 +5,10 @@
 #     docker compose -f docker-compose.yml -f docker-compose.secure.yml up --build
 #
 # Switches the broker to the TLS-only secure config (8883, no anonymous) and points every
-# app service at it with TLS + credentials via the mqtt_helpers env overrides. The
-# self-signed CA is trusted via MQTT_CA; MQTT_TLS_INSECURE=1 skips hostname checks (dev).
+# app service at it with **verified** TLS + credentials via the mqtt_helpers env overrides.
+# The self-signed CA is trusted via MQTT_CA and the server cert carries SAN=mosquitto, so the
+# hostname check passes — verification is on by default (spec 14 R2). Set MQTT_TLS_INSECURE=1
+# yourself only if you deliberately want to skip it.
 
 x-secure: &secure
   environment:
@@ -14,7 +16,6 @@ x-secure: &secure
     MQTT_PORT: "8883"
     MQTT_TLS: "1"
     MQTT_CA: /certs/ca.crt
-    MQTT_TLS_INSECURE: "1"
     MQTT_USERNAME: ${MQTT_USERNAME:-twin}
     MQTT_PASSWORD: ${MQTT_PASSWORD:-twinpass}
   volumes:
@@ -45,7 +46,6 @@ services:
       MQTT_PORT: "8883"
       MQTT_TLS: "1"
       MQTT_CA: /certs/ca.crt
-      MQTT_TLS_INSECURE: "1"
       MQTT_USERNAME: ${MQTT_USERNAME:-twin}
       MQTT_PASSWORD: ${MQTT_PASSWORD:-twinpass}
       TWIN_STATE_FILE: /data/state.json

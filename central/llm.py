@@ -19,7 +19,9 @@ from __future__ import annotations
 import json
 from typing import Callable, List
 
-from common import diagnosis, ollama
+from common import diagnosis, obs, ollama
+
+_LOG = obs.get_logger("central.llm")
 
 
 # ------------------------------------------------------------------ relationships
@@ -151,16 +153,20 @@ def make_llm_diagnoser(cfg: dict) -> Callable:
     def diagnose(escalation: dict, correlated: List[dict], relationships: dict) -> dict:
         messages = [{"role": "system", "content": system},
                     {"role": "user", "content": _user_prompt(escalation, correlated, relationships)}]
+        obs.metrics.incr("central_diagnose_total")
         result = None
         for _ in range(2):
             try:
                 raw = ollama.chat(host, model, messages, timeout)
-            except ollama.CALL_ERRORS:
+            except ollama.CALL_ERRORS as exc:
+                _LOG.warning("LLM call failed (%s: %s) — falling back to rule_diagnose",
+                             type(exc).__name__, exc)
                 break
             result = diagnosis.coerce(raw, _default_devices(escalation, correlated))
             if result is not None:
                 break
         if result is None:  # the deterministic engine is the safety net
+            obs.metrics.incr("central_model_fallback_total")
             result = rule_diagnose(escalation, correlated, relationships)
         return result
 

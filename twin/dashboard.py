@@ -18,16 +18,26 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import yaml
 
-from common import ollama
+from common import obs, ollama
 from edge import slm
 from sim import faults as sim_faults
 from twin.engine import TwinEngine
+
+# Security (spec 14 R1): bind localhost by default; privileged (mutating) endpoints require a
+# CSRF header and, if configured/necessary, an auth token. Binding to all interfaces without
+# an explicit token auto-generates one so the control plane is never open by default.
+BIND = os.environ.get("DASHBOARD_BIND", "127.0.0.1")
+TOKEN = os.environ.get("DASHBOARD_TOKEN")
+if not TOKEN and BIND not in ("127.0.0.1", "localhost"):
+    TOKEN = secrets.token_urlsafe(16)
+    print(f"[dashboard] non-local bind → generated auth token: {TOKEN}")
 
 ROOT = Path(__file__).resolve().parent.parent       # repo root
 STATIC = Path(__file__).resolve().parent / "static"
@@ -177,6 +187,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"faults": _faults_for(_active_usecase())})
         if self.path == "/api/mode":
             return self._json({"mqtt": MQTT_MODE, "state_file": bool(STATE_FILE)})
+        if self.path == "/metrics":     # Prometheus text (spec 14 R4)
+            body = obs.metrics.prometheus().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
         if self.path == "/api/state":
             if STATE_FILE:  # compose mode: read the mirror's shared state.json
                 try:
@@ -194,12 +211,25 @@ class Handler(BaseHTTPRequestHandler):
         f = STATIC / name
         if not f.exists():
             return self._json({"error": "missing static"}, 404)
-        body = f.read_bytes()
+        text = f.read_text(encoding="utf-8")
+        if name == "index.html":       # hand the same-origin page its auth token (spec 14 R1)
+            text = text.replace("__DASH_TOKEN__", TOKEN or "")
+        body = text.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _authorized(self) -> bool:
+        """Mutating endpoints require a CSRF header, and the auth token when one is set. A
+        cross-origin browser can't set a custom header without CORS, so this blocks drive-by
+        CSRF; the token gates non-local access (spec 14 R1)."""
+        if self.headers.get("X-Requested-With") != "dashboard":
+            return False
+        if TOKEN and self.headers.get("X-Auth-Token") != TOKEN:
+            return False
+        return True
 
     # ------------------------------------------------------------------- twin demo
     def _twin_start(self, payload):
@@ -254,6 +284,9 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------------ POST
     def do_POST(self):
+        # All POSTs mutate (config writes, fault injection, twin lifecycle) → privileged.
+        if not self._authorized():
+            return self._json({"error": "unauthorized"}, 401)
         length = int(self.headers.get("Content-Length", 0))
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
@@ -296,8 +329,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> int:
     port = int(os.environ.get("DASHBOARD_PORT", "8077"))
-    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print(f"[dashboard] http://localhost:{port}  (Ollama: {ollama.default_host()})")
+    srv = ThreadingHTTPServer((BIND, port), Handler)   # localhost by default (spec 14 R1)
+    print(f"[dashboard] http://{BIND}:{port}  (Ollama: {ollama.default_host()}"
+          + (", auth token required)" if TOKEN else ")"))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

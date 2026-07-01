@@ -11,7 +11,6 @@ run_central.py; the self-test feeds it directly with no broker. Pure stdlib + ce
 """
 from __future__ import annotations
 
-import sys
 import time
 import uuid
 from collections import deque
@@ -19,7 +18,9 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from central import llm
-from common import topics
+from common import obs, topics
+
+_LOG = obs.get_logger("central.agent")
 
 
 def _now_iso() -> str:
@@ -49,7 +50,7 @@ class CentralAgent:
 
     # ------------------------------------------------------------------ logging
     def _log(self, msg: str) -> None:
-        print(f"[central {self.device_id}] {msg}", file=sys.stderr)
+        _LOG.info("central %s: %s", self.device_id, msg)
 
     # ----------------------------------------------------------- inbound handlers
     def on_telemetry(self, _topic: str, sample: dict) -> None:
@@ -59,6 +60,7 @@ class CentralAgent:
             self.latest_telemetry[machine] = sensors
 
     def on_escalation(self, _topic: str, esc: dict) -> None:
+        topics.schema_ok(esc, _LOG)                       # flag unknown schema (spec 14 R5)
         msg_id = esc.get("msg_id")
         if msg_id and msg_id in self._seen:
             return  # idempotent: ignore duplicate escalations (edge retries on cooldown)
@@ -94,6 +96,7 @@ class CentralAgent:
             if not sensor_updates:
                 continue
             self.publish(topics.control_for(self.root, device_id), {
+                "schema_version": topics.MESSAGE_SCHEMA_VERSION,
                 "from": self.device_id,
                 "ts": _now_iso(),
                 "ack_of": msg_id,
@@ -105,6 +108,7 @@ class CentralAgent:
         # 2) Always acknowledge the escalating device (even if no threshold change).
         if esc["device_id"] not in updated:
             self.publish(topics.control_for(self.root, esc["device_id"]), {
+                "schema_version": topics.MESSAGE_SCHEMA_VERSION,
                 "from": self.device_id,
                 "ts": _now_iso(),
                 "ack_of": msg_id,
@@ -113,6 +117,7 @@ class CentralAgent:
 
         # 3) Record the full diagnosis for the twin/dashboard (retained = latest is live).
         self.publish(topics.diagnosis_for(self.root), {
+            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
             "from": self.device_id,
             "ts": _now_iso(),
             "ack_of": msg_id,

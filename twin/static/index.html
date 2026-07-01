@@ -110,9 +110,11 @@
 <script>
 let MODELS = [], OLLAMA = "";
 
+const DASH_TOKEN = "__DASH_TOKEN__";   // injected server-side (spec 14 R1); "" when unset
 async function api(path, method, body) {
-  const opt = { method: method || "GET" };
-  if (body) { opt.headers = {"Content-Type":"application/json"}; opt.body = JSON.stringify(body); }
+  const opt = { method: method || "GET", headers: { "X-Requested-With": "dashboard" } };
+  if (DASH_TOKEN) opt.headers["X-Auth-Token"] = DASH_TOKEN;
+  if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   const r = await fetch(path, opt);
   return r.json();
 }

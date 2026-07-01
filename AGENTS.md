@@ -102,6 +102,19 @@ assets/     architecture-matched stock images + ASSETS.md
 - Compose validated with `docker compose config`; a full `up` needs the Docker engine
   running (not available in this WSL distro — Docker Desktop must be started).
 
+## Security & observability (spec 14)
+- **Structured logging + metrics** live in `common/obs.py` (`get_logger`, `metrics`). Model
+  fallbacks (SLM/LLM→rules) and latency are counted there, surfaced in the twin snapshot
+  `metrics` and the dashboard `GET /metrics` (Prometheus). Don't `print()` or swallow model
+  failures — log at WARNING and `obs.metrics.incr(...)`.
+- **Messages carry `schema_version`** (`topics.MESSAGE_SCHEMA_VERSION`); `topics.schema_ok`
+  flags an unknown major. Stamp it on any new bus payload.
+- **Dashboard is least-privilege**: binds `127.0.0.1` (`DASHBOARD_BIND` to change; non-local
+  auto-generates a token), mutating POSTs require the `X-Requested-With: dashboard` CSRF
+  header + `DASHBOARD_TOKEN` when set (injected into the page as `__DASH_TOKEN__`).
+- **Secure compose verifies TLS** by default (server cert SAN=mosquitto + trusted CA);
+  `MQTT_TLS_INSECURE=1` is opt-in only.
+
 ## Experiments / hardening notes (phase 7)
 - The harnesses drive `TwinEngine` on an **injected virtual clock** + `step_once()` (no
   thread, no sleeping) → fast + deterministic. `TwinEngine(use_case, clock=lambda: t)`

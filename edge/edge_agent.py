@@ -7,15 +7,16 @@ self-test (selftest.py) feeds it directly with no broker. Pure stdlib + edge.rul
 """
 from __future__ import annotations
 
-import sys
 import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
 from typing import Callable
 
-from common.topics import topics_for
+from common import obs, topics
 from edge import rules
+
+_LOG = obs.get_logger("edge.agent")
 
 
 def _now_iso() -> str:
@@ -35,7 +36,7 @@ class EdgeAgent:
 
         self.device_id = cfg["device_id"]
         self.machine = cfg["machine"]
-        self.topics = topics_for(cfg)
+        self.topics = topics.topics_for(cfg)
         self.rules = {s: dict(r) for s, r in cfg["rules"].items()}
         self.cause_map = cfg.get("cause_map", {})
 
@@ -60,7 +61,7 @@ class EdgeAgent:
 
     # ------------------------------------------------------------------ logging
     def _log(self, msg: str) -> None:
-        print(f"[edge {self.device_id}] {msg}", file=sys.stderr)
+        _LOG.info("edge %s: %s", self.device_id, msg)
 
     # ----------------------------------------------------------- inbound handlers
     def on_telemetry(self, _topic: str, sample: dict) -> None:
@@ -79,14 +80,18 @@ class EdgeAgent:
         self._triage(now)
 
     def on_control(self, _topic: str, msg: dict) -> None:
+        topics.schema_ok(msg, _LOG)                       # flag unknown schema (spec 14 R5)
+        ack = msg.get("ack_of")
         updates = msg.get("threshold_updates") or {}
         for s, val in updates.items():
             if s in self.rules:
                 self.pushed[s] = val
         if updates:
-            self._log(f"applied pushed thresholds: {updates}")
+            _LOG.info("edge %s: applied pushed thresholds %s (ack_of=%s)",
+                      self.device_id, updates, ack)
         if msg.get("instruction"):
-            self._log(f"instruction from central: {msg['instruction']}")
+            _LOG.info("edge %s: instruction from central (ack_of=%s): %s",
+                      self.device_id, ack, msg["instruction"])
 
     def on_peer(self, _topic: str, msg: dict) -> None:
         if msg.get("from") == self.device_id:
@@ -182,6 +187,7 @@ class EdgeAgent:
 
     def _publish_status(self, verdict: dict, eff: dict, now: float) -> None:
         self.publish(self.topics["status"], {
+            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
             "device_id": self.device_id,
             "machine": self.machine,
             "ts": _now_iso(),
@@ -194,6 +200,7 @@ class EdgeAgent:
 
     def _publish_status_simple(self, note: str, now: float) -> None:
         self.publish(self.topics["status"], {
+            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
             "device_id": self.device_id,
             "machine": self.machine,
             "ts": _now_iso(),
@@ -223,6 +230,7 @@ class EdgeAgent:
     def _publish_escalation(self, verdict: dict, eff: dict, now: float) -> None:
         msg_id = str(uuid.uuid4())
         self.publish(self.topics["escalation"], {
+            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
             "msg_id": msg_id,
             "device_id": self.device_id,
             "machine": self.machine,
@@ -241,6 +249,7 @@ class EdgeAgent:
 
     def _publish_peer(self, note: str, now: float, state: str, extra: dict | None = None) -> None:
         payload = {
+            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
             "from": self.device_id,
             "machine": self.machine,
             "ts": _now_iso(),

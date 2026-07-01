@@ -18,6 +18,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Callable
 
+from common import obs
 from common.jsonio import atomic_write_json
 from edge import rules
 
@@ -218,6 +219,9 @@ class TwinState:
                 "triages": self._triage_count,
                 "escalations": self._escalation_count,
                 "escalation_rate": esc_rate,
+                # model fallback rate / latency etc. (spec 14 R4), populated when the SLM/LLM
+                # backends run in this process (the in-proc engine / demo).
+                **obs.metrics.snapshot(),
             },
         }
 

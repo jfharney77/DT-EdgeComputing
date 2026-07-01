@@ -6,6 +6,19 @@ sim configs use non-uniform telemetry segments (e.g. `factory/pump/telemetry`).
 """
 from __future__ import annotations
 
+# Bus message envelope version (spec 14 R5). Bump the major when a payload shape changes
+# incompatibly; consumers flag an unknown major rather than mis-parsing silently.
+MESSAGE_SCHEMA_VERSION = 1
+
+
+def schema_ok(payload: dict, logger=None) -> bool:
+    """True if the payload's major schema version is understood. Flags (warns) but does not
+    hard-reject a mismatch, so a rolling upgrade degrades gracefully."""
+    ver = payload.get("schema_version", MESSAGE_SCHEMA_VERSION)
+    if int(ver) != MESSAGE_SCHEMA_VERSION and logger is not None:
+        logger.warning("message schema_version %s != %s (expected)", ver, MESSAGE_SCHEMA_VERSION)
+    return int(ver) == MESSAGE_SCHEMA_VERSION
+
 
 def topics_for(cfg: dict) -> dict:
     root = cfg["root"]

@@ -209,9 +209,16 @@ MQTT_USERNAME=twin MQTT_PASSWORD=twinpass \
   docker compose -f docker-compose.yml -f docker-compose.secure.yml up --build
 ```
 This switches Mosquitto to a TLS-only listener (8883, no anonymous, password file). Every
-service connects with TLS + credentials via the `mqtt_helpers` env overrides
+service connects with **verified** TLS + credentials via the `mqtt_helpers` env overrides
 (`MQTT_TLS`, `MQTT_CA`, `MQTT_USERNAME`/`MQTT_PASSWORD`) — all off by default so local runs
 stay plaintext/anonymous. Certs and the password file live in `docker/` and are gitignored.
+
+**Dashboard security & metrics (spec 14).** The dashboard binds `127.0.0.1` by default
+(`DASHBOARD_BIND=0.0.0.0` to expose it, which auto-generates an auth token); mutating
+endpoints require a CSRF header and, when set, `DASHBOARD_TOKEN`. Structured logs
+(`DT_LOG_LEVEL`) correlate the escalation→diagnosis→control chain by `msg_id`, and `GET
+/metrics` exposes Prometheus counters including the **model-fallback rate** (SLM/LLM → rules)
+and call latency. Every bus message carries a `schema_version`.
 
 ## Phase 3.5 — fine-tuning the edge SLMs (optional, spec 07)
 
