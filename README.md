@@ -254,6 +254,16 @@ ALLOWED_PATHS=$(cd ../../DT-EdgeComputing && pwd)/twin/cv_states \
 | 2 | `hvac` | `refrigerant_leak`, `short_cycling`, `fan_motor_wear` |
 | 2 | `ev_charger` | `connector_overheat`, `grid_brownout`, `charge_fault` |
 
+## Tests (spec 11)
+
+```bash
+pip install -r requirements-dev.txt
+pytest                       # unit suite — no broker, no Ollama (integration self-skips)
+pytest -m integration        # broker path: start Mosquitto first (tests/test_integration_mqtt.py)
+```
+CI (`.github/workflows/ci.yml`) runs the suite plus the resilience/selftest harnesses on every
+push, and the integration tests against a live Mosquitto service.
+
 ## Layout
 ```
 sim/        physical-process simulator (spec 01)
@@ -265,6 +275,7 @@ config/     per-device YAML configs + usecases.yaml / active.yaml
 specs/      design specifications (00–10 build; 11–15 improvements from CRITICISMS.md)
 experiments/ scenario sweep + model benchmark + resilience harnesses (phase 7)
 finetune/   dataset export + QLoRA + eval + Modelfiles (spec 07, phase 3.5)
+tests/      pytest suite + opt-in broker integration test (spec 11)
 scripts/    gen_broker_secrets.sh (phase 7 broker auth+TLS)
 assets/     architecture-matched stock imagery
 Dockerfile  docker-compose.yml  docker-compose.home.yml  docker-compose.secure.yml  docker/

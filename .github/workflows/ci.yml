@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: Unit tests + harness smoke (no broker, no Ollama)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Unit tests
+        run: pytest          # integration/ollama tests self-skip without their resources
+      - name: Harness smoke tests (gates on exit code)
+        run: |
+          python -m experiments.resilience --use-case factory
+          python -m experiments.resilience --use-case home
+          python -m central.selftest --central-config config/central-01.yaml
+          python -m central.selftest --central-config config/central-home.yaml
+          python -m twin.selftest --use-case factory
+          python -m twin.selftest --use-case home
+          python -m experiments.run_scenarios --use-case factory
+
+  integration:
+    name: Integration tests (live Mosquitto broker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Start Mosquitto (anonymous, from repo config)
+        run: |
+          docker run -d --name mosquitto -p 1883:1883 \
+            -v "${{ github.workspace }}/docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
+            eclipse-mosquitto:2
+          sleep 2
+      - name: Integration tests
+        run: pytest -m integration

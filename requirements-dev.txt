@@ -1,0 +1,2 @@
+# Dev/test dependencies (spec 11). The runtime core stays stdlib + requirements.txt.
+pytest>=8.0

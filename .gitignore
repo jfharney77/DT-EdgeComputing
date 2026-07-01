@@ -22,3 +22,6 @@ finetune/outputs/
 .DS_Store
 .idea/
 .vscode/
+
+# pytest
+.pytest_cache/
