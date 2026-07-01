@@ -24,13 +24,15 @@ announce_interval_s: 10
 peer_reaction: shed_load
 peer_cooldown_s: 30
 
-rules:
+rules:                        # touch vs terminal temp per IEC 62196 (spec 15 R4)
   charge_power:   { direction: low,  warn: 4500, alarm: 3000 }
   charge_current: { direction: low,  warn: 18,   alarm: 12 }
-  connector_temp: { direction: high, warn: 55,   alarm: 65 }
+  connector_temp: { direction: high, warn: 50,   alarm: 60 }
+  terminal_temp:  { direction: high, warn: 75,   alarm: 90 }
   grid_voltage:   { direction: low,  warn: 225,  alarm: 215 }
 
 cause_map:
+  terminal_temp: "connector/terminal overheat"
   connector_temp: "connector overheat"
   grid_voltage: "grid brownout"
   charge_power: "charge fault"

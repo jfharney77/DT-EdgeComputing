@@ -25,13 +25,27 @@ sensors:
     cycle_period_s: 180
     workload_coupling: 10.0
     clamp: [20.0, 140.0]
-  refrigerant_pressure: # bar     normal 8–15
+  refrigerant_pressure: # bar     suction/low side (R-410A), normal 8–15
     baseline: 11.0
     noise: 0.15
     cycle_amp: 0.6
     cycle_period_s: 180
     workload_coupling: 0.5
     clamp: [0.0, 25.0]
+  high_side_pressure:   # bar     discharge/high side (R-410A ~27 bar), spec 15 R3
+    baseline: 28.0
+    noise: 0.4
+    cycle_amp: 1.0
+    cycle_period_s: 180
+    workload_coupling: 2.0
+    clamp: [0.0, 45.0]
+  superheat:            # °C      normal 5–12; rises on undercharge/leak, spec 15 R3
+    baseline: 8.0
+    noise: 0.4
+    cycle_amp: 0.6
+    cycle_period_s: 180
+    workload_coupling: 1.0
+    clamp: [0.0, 40.0]
   room_temp_error:      # °C      normal 0–1.5 (abs deviation from setpoint)
     baseline: 0.5
     noise: 0.08

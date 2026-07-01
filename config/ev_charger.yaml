@@ -25,13 +25,20 @@ sensors:
     cycle_period_s: 150
     workload_coupling: 1.5
     clamp: [0.0, 40.0]
-  connector_temp:  # °C      normal 25–50
+  connector_temp:  # °C      touchable surface, IEC 62196 ≤50/60; normal 25–45
     baseline: 34.0
     noise: 0.4
     cycle_amp: 2.0
     cycle_period_s: 200
     workload_coupling: 4.0
     clamp: [10.0, 120.0]
+  terminal_temp:   # °C      internal terminal (runs hotter, ~50 K rise limit); spec 15 R4
+    baseline: 45.0
+    noise: 0.5
+    cycle_amp: 3.0
+    cycle_period_s: 200
+    workload_coupling: 8.0
+    clamp: [10.0, 150.0]
   grid_voltage:    # V       normal 230–245
     baseline: 238.0
     noise: 0.8

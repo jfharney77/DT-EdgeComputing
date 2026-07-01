@@ -21,9 +21,9 @@ peer_reaction: sensitize
 peer_sensitivity: 0.85
 peer_cooldown_s: 30
 
-rules:
-  inlet_pressure:  { direction: low,  warn: 1.0, alarm: 0.6 }
-  outlet_pressure: { direction: low,  warn: 8.0, alarm: 6.5 }
+rules:                        # realistic hydraulic scales (spec 15 R2)
+  inlet_pressure:  { direction: low,  warn: 1.3, alarm: 0.9 }
+  outlet_pressure: { direction: low,  warn: 150, alarm: 120 }
   oil_temp:        { direction: high, warn: 72,  alarm: 80 }
   flow_rate:       { direction: low,  warn: 33,  alarm: 27 }
 

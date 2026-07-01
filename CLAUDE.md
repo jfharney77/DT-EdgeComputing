@@ -168,6 +168,16 @@ broker (`docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto`). See RE
 - **Always verify changes** by running the relevant dry-run/self-test and reporting
   real output. Match the existing code style (concise, commented, stdlib-first).
 
+## Physical realism (spec 15)
+- Fault effects take `(sev, machine, clean_values, workload)` and may be **non-linear /
+  load-coupled** (e.g. `bearing_wear` vibration ∝ sev^1.5, `motor_temp` couples to load).
+- Extra realism sensors: `bearing_env` (mill, bearing-envelope health index), `high_side_pressure`
+  + `superheat` (hvac — separate a refrigerant leak from short-cycling), `terminal_temp`
+  (evse — internal vs the IEC-limited touch `connector_temp`). Update the matching edge
+  `rules:` when adding sensors. Hydraulic pump runs at realistic ~180 bar (not ~8).
+- **Sensor imperfections** (`imperfections: {enabled, bias_std, drift_step, dropout_prob}` in a
+  sim config) add bias/drift/dropouts — off by default; see the commented block in `config/mill.yaml`.
+
 ## Known wrinkles / gotchas
 - **Topic namespace mismatch:** smart-home telemetry publishes under `home/...` but
   fault injection still uses the shared `factory/sim/control/{machine}` prefix

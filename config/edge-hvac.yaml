@@ -30,11 +30,15 @@ rules:
   power_draw:           { direction: high, warn: 2800, alarm: 3200 }
   compressor_temp:      { direction: high, warn: 88,   alarm: 95 }
   refrigerant_pressure: { direction: low,  warn: 8.0,  alarm: 6.5 }
+  high_side_pressure:   { direction: low,  warn: 23,   alarm: 19 }
+  superheat:            { direction: high, warn: 16,   alarm: 22 }
   room_temp_error:      { direction: high, warn: 2.0,  alarm: 3.0 }
   vibration:            { direction: high, warn: 1.6,  alarm: 2.2 }
 
 cause_map:
   refrigerant_pressure: "refrigerant leak"
+  superheat: "refrigerant leak / undercharge"
+  high_side_pressure: "refrigerant leak or restriction"
   compressor_temp: "refrigerant leak or overheating"
   power_draw: "high load / fault"
   room_temp_error: "insufficient heating/cooling capacity"

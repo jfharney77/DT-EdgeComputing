@@ -27,12 +27,14 @@ peer_cooldown_s: 30
 
 rules:                        # direction: "high" = bad above, "low" = bad below
   vibration:    { direction: high, warn: 2.5, alarm: 3.5 }
+  bearing_env:  { direction: high, warn: 2.0, alarm: 3.5 }
   motor_temp:   { direction: high, warn: 72,  alarm: 80 }
   spindle_load: { direction: high, warn: 85,  alarm: 92 }
   acoustic:     { direction: high, warn: 78,  alarm: 84 }
 
 cause_map:
   vibration: "bearing wear or spindle imbalance"
+  bearing_env: "bearing defect (envelope energy)"
   motor_temp: "overheating / bearing wear"
   spindle_load: "tool breakage or overload"
   acoustic: "mechanical or tool fault"

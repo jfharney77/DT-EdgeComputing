@@ -47,6 +47,9 @@ class MachineSimulator:
     _rng: random.Random = field(init=False)
     _start: float = field(init=False)
     _fault: Optional[ActiveFault] = field(default=None, init=False)
+    _bias: dict = field(default_factory=dict, init=False)   # sensor-imperfection state (R6)
+    _drift: dict = field(default_factory=dict, init=False)
+    _last: dict = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
         self._rng = random.Random(self.config.get("seed"))
@@ -87,11 +90,13 @@ class MachineSimulator:
             coupling = sc.get("workload_coupling", 0.0) * workload
             values[name] = sc["baseline"] + cyclic + coupling + noise
 
-        # Apply fault deltas (if any).
+        # Apply fault deltas (if any). Fault effects receive the *clean* values + the current
+        # workload so they can be non-linear and load-coupled (spec 15 R5), not just additive.
         gt = {"active_fault": None, "severity": 0.0}
         if self._fault is not None:
             sev = self._fault.effective_severity(now)
-            deltas = faults.get_effect(self._fault.name)(sev, self.config["machine"])
+            deltas = faults.get_effect(self._fault.name)(
+                sev, self.config["machine"], values, workload)
             for sensor, delta in deltas.items():
                 if sensor in values:
                     values[sensor] += delta
@@ -102,10 +107,37 @@ class MachineSimulator:
             lo, hi = sc.get("clamp", [-1e9, 1e9])
             values[name] = round(min(hi, max(lo, values[name])), 2)
 
+        self._apply_imperfections(values)  # spec 15 R6 (no-op unless configured)
+
         return {
             "device_id": self.config["device_id"],
             "machine": self.config["machine"],
             "ts": _now_iso(),
             "sensors": values,
+            "workload": round(workload, 3),   # exposed for operating-point context (R7)
             "_ground_truth": gt,  # stripped before the SLM sees it (see spec 01)
         }
+
+    def _apply_imperfections(self, values: Dict[str, float]) -> None:
+        """Real edge sensors are messy (spec 15 R6). When ``imperfections.enabled`` is set,
+        add a constant per-sensor calibration bias, a slow drift (random walk), and occasional
+        dropouts (a stale held reading). Off by default so clean runs are unchanged."""
+        imp = self.config.get("imperfections")
+        if not imp or not imp.get("enabled"):
+            return
+        bias_std = imp.get("bias_std", 0.0)
+        drift_step = imp.get("drift_step", 0.0)
+        dropout = imp.get("dropout_prob", 0.0)
+        for s, sc in self.config["sensors"].items():
+            if s not in values:
+                continue
+            scale = abs(sc.get("baseline", 1.0)) or 1.0        # bias/drift relative to signal
+            if s not in self._bias:
+                self._bias[s] = self._rng.gauss(0.0, bias_std * scale)
+                self._drift[s] = 0.0
+            self._drift[s] += self._rng.gauss(0.0, drift_step * scale)
+            v = values[s] + self._bias[s] + self._drift[s]
+            if self._rng.random() < dropout:
+                v = self._last.get(s, v)                        # dropout → hold last reading
+            self._last[s] = v
+            values[s] = round(v, 2)

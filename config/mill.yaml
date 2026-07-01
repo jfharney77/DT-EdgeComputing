@@ -6,19 +6,38 @@ control_topic: factory/sim/control/cnc_mill
 publish_rate_hz: 1.0
 seed: 42
 
+# Optional sensor imperfections (spec 15 R6) — off by default. Enable to make triage
+# realistically hard: constant per-sensor bias, slow drift, and occasional dropouts.
+# imperfections:
+#   enabled: true
+#   bias_std: 0.03      # calibration bias, as a fraction of each sensor's baseline
+#   drift_step: 0.005   # per-tick random-walk drift, fraction of baseline
+#   dropout_prob: 0.05  # chance a reading is a stale held value
+
 mqtt:
   host: localhost
   port: 1883
 
 # Each sensor: a baseline, gaussian noise (std dev), an optional slow cyclic
 # component, and an optional coupling to the shared 0..1 "workload" signal.
+# NOTE (spec 15 R1): vibration/acoustic/bearing_env are pre-computed *health indices* the
+# device derives from high-rate sampling (vibration RMS over the ISO 10816 10–1000 Hz band;
+# bearing_env = bearing-envelope defect-frequency energy). They are reported at the 1 Hz
+# telemetry rate; the raw kHz signal is not shipped. Temperatures/loads are truly ~1 Hz.
 sensors:
-  vibration:        # mm/s     normal 0.5–2.0
+  vibration:        # mm/s RMS  normal 0.5–2.0 (ISO 10816 band)
     baseline: 1.0
     noise: 0.08
     cycle_amp: 0.25
     cycle_period_s: 90
     workload_coupling: 0.4
+    clamp: [0.0, 12.0]
+  bearing_env:      # index    bearing-envelope defect energy (0=healthy); spec 15 R1
+    baseline: 0.6
+    noise: 0.06
+    cycle_amp: 0.1
+    cycle_period_s: 90
+    workload_coupling: 0.2
     clamp: [0.0, 12.0]
   motor_temp:       # °C       normal 35–65
     baseline: 45.0
