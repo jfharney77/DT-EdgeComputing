@@ -32,7 +32,7 @@ finetune/   dataset export + QLoRA + eval + Modelfiles (spec 07) — Phase 3.5 �
 experiments/ scenario sweep + model benchmark + resilience harnesses — Phase 7 ✅
 common/     mqtt_helpers.py, topics.py, inproc_bus.py, cv_export.py (specs 04,05,10)
 config/     per-device + central YAML + usecases.yaml/active.yaml
-specs/      00–10 design specs (00 architecture … 07 fine-tuning, 08–10 UI/SLM/cv)
+specs/      00–10 build specs; 11–15 improvement specs (from CRITICISMS.md, not yet built)
 docker*     Dockerfile + compose (factory/home/secure) + docker/ — Phase 6 ✅
 assets/     architecture-matched stock images + ASSETS.md
 ```

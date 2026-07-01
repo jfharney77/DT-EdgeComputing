@@ -262,7 +262,7 @@ central/    central node — correlation + diagnosis + control push (spec 03)
 twin/       state mirror + engine + dashboard + cv_states/ (specs 05, 08–10)
 common/     MQTT helpers, in-proc bus, cv_export.py (specs 04, 05, 10)
 config/     per-device YAML configs + usecases.yaml / active.yaml
-specs/      design specifications (00–10)
+specs/      design specifications (00–10 build; 11–15 improvements from CRITICISMS.md)
 experiments/ scenario sweep + model benchmark + resilience harnesses (phase 7)
 finetune/   dataset export + QLoRA + eval + Modelfiles (spec 07, phase 3.5)
 scripts/    gen_broker_secrets.sh (phase 7 broker auth+TLS)
