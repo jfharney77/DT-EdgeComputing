@@ -1,0 +1,49 @@
+{
+  "created_utc": "2026-09-12T02:54:07+00:00",
+  "git_dirty": true,
+  "git_sha": "6aeb2c51a2d0828745cec341ab0e61b6652482a0",
+  "ollama_models": {
+    "deepseek-r1:7b": "755ced02ce7befdb13b7ca74e1e4d08cddba4986afdb63a480f2c93d3140383f",
+    "gpt-4o-mini:latest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e",
+    "gpt-oss:120b": "a951a23b46a1f6093dafee2ea481d634b4e31ac720a8a16f3f91e04f5a40ecd9",
+    "granite-embedding:30m": "eb4c533ba6f7983afdc681a327251a34667340567bb160adfde1a3e07c468ec7",
+    "hf.co/bartowski/NousResearch_Hermes-4-14B-GGUF:Q4_K_M": "ce5cb56a789801c7b6c575b313d5f3779a4d208c742c2f8f3fd43393e90d92a5",
+    "llama3.1:8b": "46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e",
+    "llama3.2-vision:latest": "6f2f9757ae97e8a3f8ea33d6adb2b11d93d9a35bef277cd2c0b1b5af8e8d0b1e",
+    "llama3.2:latest": "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
+    "llama3:latest": "365c0bd3c000a25d28ddbf732fe1c6add414de7275464c4e4d1c3b5fcb5d8ad1",
+    "minimax-m2.7:cloud": "06daa293c105f0bd71fd19420e4d15cae66cc5f71cb8f55b4f998e96ec8ab67a",
+    "qwen2.5:latest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e",
+    "qwen2.5max:latest": "ec4ed45cc7bac42008ae2b1893a206a6d4f583674b44c576eeb3fbd62f89df4a",
+    "qwen2.5vl:3b": "fb90415cde1ef08aa669ae74b082d49b158729b6db1ab183c941417d507e71a1"
+  },
+  "python": "3.12.3",
+  "scenario": {
+    "backends": [
+      "rules"
+    ],
+    "dt_s": 1.0,
+    "faults": {
+      "cnc_mill": "bearing_wear",
+      "hydraulic_pump": "seal_leak"
+    },
+    "horizon_ticks": 4,
+    "machines": [
+      "cnc_mill",
+      "hydraulic_pump"
+    ],
+    "seed": 1234,
+    "severities": [
+      0.1,
+      0.2,
+      0.3,
+      0.5,
+      0.7,
+      1.0
+    ],
+    "use_case": "factory",
+    "warm_ticks": 2
+  },
+  "seed": 1234,
+  "tool": "experiments.run_scenarios"
+}

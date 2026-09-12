@@ -39,7 +39,7 @@ def _load(path: str) -> dict:
 class TwinEngine:
     def __init__(self, use_case: str, tick_hz: float = 2.0,
                  edge_backend: str | None = None, central_backend: str | None = None,
-                 clock=None):
+                 clock=None, seed: int | None = None):
         cases = _load("config/usecases.yaml")
         if use_case not in cases:
             raise ValueError(f"unknown use case '{use_case}'")
@@ -62,8 +62,10 @@ class TwinEngine:
         self._sim_topics: list[tuple] = []            # (sim, publish_topic)
         self.edges: list[EdgeAgent] = []
         sim_clock = clock or time.monotonic  # sims share the (virtual or wall) clock (spec 13)
-        for pair in case["devices"]:
+        for i, pair in enumerate(case["devices"]):
             sim_cfg = load_config(pair["sim"])
+            if seed is not None:      # reproducible runs (improvement #1): one base seed
+                sim_cfg["seed"] = seed + i   # derives every simulator's stream
             config_check.check_pair(load_config(pair["edge"]), sim_cfg)  # spec 16 R5
             sim = MachineSimulator(sim_cfg, clock=sim_clock)
             self.sims[sim_cfg["machine"]] = sim

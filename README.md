@@ -206,6 +206,47 @@ python3 -m experiments.bench_models --models llama3.2,qwen2.5,llama3.1:8b --runs
 python3 -m experiments.resilience --use-case factory
 ```
 
+### Reproducible benchmark reports
+
+Every `run_scenarios` run writes `experiments/results/<UTC-timestamp>/` with a
+`manifest.json` (git SHA, Ollama model digests, seed, scenario config) and `raw.jsonl`
+(one record per cell), so a number can always be traced back to the commit and weights
+that produced it. `experiments/report.py` renders a results directory as Markdown:
+
+```bash
+python3 -m experiments.run_scenarios --use-case factory --seed 1234   # writes a timestamped run
+python3 -m experiments.report experiments/results/baseline            # render the checked-in run
+python3 -m experiments.report experiments/results/baseline --diff experiments/results/<other>
+```
+
+`--diff` compares two runs ignoring timing-only fields (`created_utc`, `wall_ms`), so a
+same-seed re-run is provably identical. The checked-in reference run lives in
+[`experiments/results/baseline/`](experiments/results/baseline/) and renders exactly this:
+
+<!-- BEGIN baseline-report (generated: python3 -m experiments.report experiments/results/baseline) -->
+### Benchmark — use case `factory`, seed `1234`
+
+Commit `6aeb2c51a2d0` (dirty) · 14 cells · severities [0.1, 0.2, 0.3, 0.5, 0.7, 1.0]
+
+| backend | model | escalation precision | recall | mean time-to-diagnosis | prompt tokens/decision |
+|---|---|---|---|---|---|
+| rules | rules | 100.0% | 41.7% | 1.4s | 353 |
+
+| backend | machine | fault | detection threshold |
+|---|---|---|---|
+| rules | cnc_mill | bearing_wear | 0.5 |
+| rules | hydraulic_pump | seal_leak | 0.7 |
+
+| backend | correlation scope | devices |
+|---|---|---|
+| rules | line_wide | edge-01, edge-02 |
+<!-- END baseline-report -->
+
+Escalation precision/recall use the control cells (same machine, no fault injected) as the
+negative class; "prompt tokens/decision" is a deterministic ~4-chars/token estimate of the
+window prompt each triage would send, so rules and SLM backends are comparable without a
+live model.
+
 **Hardened broker (auth + TLS).** Generate secrets, then layer the secure overlay:
 ```bash
 scripts/gen_broker_secrets.sh                         # self-signed CA + server cert + docker/passwd

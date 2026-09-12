@@ -25,3 +25,7 @@ finetune/outputs/
 
 # pytest
 .pytest_cache/
+
+# Experiment runs — only the checked-in reference run is versioned
+experiments/results/*
+!experiments/results/baseline/
