@@ -73,7 +73,8 @@ class TwinEngine:
 
             edge_cfg = load_config(pair["edge"])
             edge_cfg["triage_interval_s"] = edge_cfg.get("demo_triage_interval_s", 1)
-            classify = slm.build_classifier(edge_cfg, backend=edge_backend)
+            classify = slm.build_classifier(edge_cfg, backend=edge_backend,
+                                            clock=sim_clock)
             agent = EdgeAgent(edge_cfg, self.bus.publish, classify=classify, **ck)
             self.edges.append(agent)
             t = agent.topics

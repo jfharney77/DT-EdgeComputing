@@ -50,6 +50,8 @@ class _MachineView:
         self.ground_truth_fault: str | None = None
         self.ground_truth_severity = 0.0
         self.last_seen: float | None = None   # liveness (spec 16 R3)
+        self.degraded = False                 # model tier out, running on rules (improv. #2)
+        self.degraded_reason = ""
         # scorecard episode tracking (reset when the fault clears)
         self.onset_t: float | None = None
         self.detect_t: float | None = None
@@ -119,6 +121,8 @@ class TwinState:
             self._on_control(topic, payload)
         elif topic.endswith("/central/diagnosis"):
             self._on_diagnosis(payload)
+        elif topic.endswith("/degraded"):
+            self._on_degraded(payload)
 
     def _on_telemetry(self, p: dict) -> None:
         machine = p.get("machine")
@@ -160,9 +164,25 @@ class TwinState:
         mv.active_thresholds = p.get("active_thresholds", mv.active_thresholds)
         mv.summary = p.get("summary", mv.summary)
         mv.device_id = p.get("device_id", mv.device_id)
+        if "degraded" in p:                    # status carries the current tier (improv. #2)
+            mv.degraded = bool(p["degraded"])
         # time-to-detect: first WATCH/ANOMALY at or after onset
         if mv.onset_t is not None and mv.detect_t is None and state in ("WATCH", "ANOMALY"):
             mv.detect_t = self.clock()
+
+    def _on_degraded(self, p: dict) -> None:
+        """Edge model tier went out (or came back) — improvement spec #2."""
+        machine = p.get("machine")
+        if not machine:
+            return
+        mv = self._mv(machine)
+        mv.degraded = bool(p.get("degraded"))
+        mv.degraded_reason = p.get("reason", "") if mv.degraded else ""
+        mv.device_id = p.get("device_id", mv.device_id)
+        self._event("degraded" if mv.degraded else "restored", machine=machine,
+                    summary=(f"{mv.device_id or machine} fell back to rules "
+                             f"({mv.degraded_reason})" if mv.degraded
+                             else f"{mv.device_id or machine} restored SLM triage"))
 
     def _on_escalation(self, p: dict) -> None:
         machine = p.get("machine")
@@ -216,6 +236,8 @@ class TwinState:
                 "edge_confidence": mv.edge_confidence,
                 "active_thresholds": mv.active_thresholds,
                 "summary": mv.summary,
+                "degraded": mv.degraded,
+                "degraded_reason": mv.degraded_reason,
                 "ground_truth_fault": mv.ground_truth_fault,
                 "scorecard": mv.scorecard(),
             }

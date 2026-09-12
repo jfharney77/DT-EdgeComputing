@@ -37,7 +37,14 @@ def topics_for(cfg: dict) -> dict:
         "escalation": f"{root}/escalation",
         "control": f"{root}/control/{dev}",
         "peer": f"{root}/peer/alert",
+        "degraded": f"{root}/{dev}/degraded",
     }
+
+
+def degraded_for(root: str, device_id: str) -> str:
+    """Where an edge announces that its model tier is out (improvement spec #2). Retained,
+    so a dashboard that connects later still learns the device is on rules."""
+    return f"{root}/{device_id}/degraded"
 
 
 def control_for(root: str, device_id: str) -> str:

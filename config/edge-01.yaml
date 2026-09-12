@@ -8,6 +8,15 @@ telemetry_topic: factory/cnc_mill/telemetry
 # model behind the same verdict schema (Phase 3). The SLM always falls back to rules.
 triage_backend: "rules"        # set to "slm" (or pass --backend slm) to use the model
 model: "llama3.2"            # an installed Ollama model (see `ollama list`)
+
+# SLM fail-safe (improvement spec 2026-09-11 #2). The model call sits on a control loop,
+# so it gets a hard deadline and a circuit breaker: `failure_threshold` consecutive
+# deadline misses (or unreachable calls) fall triage back to the rule agent, announce
+# `{root}/{device_id}/degraded`, and re-probe the model every `retry_after_s`.
+slm:
+  timeout_s: 8
+  failure_threshold: 3
+  retry_after_s: 60
 # ollama_host: "http://localhost:11434"   # default: OLLAMA_HOST env, else WSL gateway
 context_window:               # Context Visualizer export (spec 10)
   enabled: false

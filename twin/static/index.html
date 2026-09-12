@@ -66,6 +66,7 @@
   .NORMAL { background:#1f3326; color:var(--ok); } .WATCH { background:#3a3115; color:var(--warn); }
   .ANOMALY { background:#3a1a1d; color:#ff6b74; }
   .OFFLINE { background:#222933; color:var(--mut); }
+  .DEGRADED { background:#3a2f12; color:#f0c14b; border:1px solid #6b5416; margin-left:6px; }
   table.sens { width:100%; border-collapse:collapse; margin-top:8px; font-size:13px; }
   table.sens td { padding:2px 4px; border-bottom:1px solid var(--line); }
   table.sens td.n { color:var(--mut); } table.sens td.v { text-align:right; font-variant-numeric:tabular-nums; }
@@ -120,6 +121,7 @@
       <span class="badge WATCH" title="A sensor passed its warning level — being watched, not yet escalated">WATCH</span>
       <span class="badge ANOMALY" title="A sensor passed its alarm level — the edge agent escalates to the central supervisor">ANOMALY</span>
       <span class="badge OFFLINE" title="The device stopped reporting (crashed or disconnected)">OFFLINE</span>
+      <span class="badge DEGRADED" title="The device's language model stopped answering in time, so it is triaging on its built-in rules instead. It retries the model automatically.">RULES ONLY</span>
       <span title="Value is trending up over the last few readings"><span class="trend rising">▲</span> rising</span>
       <span title="Value is trending down"><span class="trend falling">▼</span> falling</span>
       <span title="The alert threshold currently in force for that sensor (⌀ marks one pushed down by the central supervisor)">⌀ active threshold</span>
@@ -299,6 +301,10 @@ function machinePanel(name, m, faultList) {
   const offline = m.edge_state === "OFFLINE";
   const stale = m.stale && !offline;
   const badgeState = offline ? "OFFLINE" : m.edge_state;
+  const degraded = !!m.degraded;
+  const degradedBadge = degraded
+    ? `<span class="badge DEGRADED" title="Language model unavailable (${(m.degraded_reason||'no response').replace(/"/g,'')}) — triaging on built-in rules. Retries automatically.">RULES ONLY</span>`
+    : "";
   const badgeTitle = offline ? "The device reported it went offline (or its connection dropped)"
     : stale ? "No telemetry received recently — the device may be dead; showing its last known state"
     : "The edge agent's current verdict for this machine";
@@ -313,7 +319,7 @@ function machinePanel(name, m, faultList) {
     + `<button data-m="${name}" data-clear="1" title="Remove the injected fault — sensors return to normal and the episode resets">clear</button>`;
   return `<div class="panel${stale||offline?' stale':''}">
     <div class="dev-head"><h3>${name} <span class="machine">${m.device_id||""}</span></h3>
-      <span class="badge ${badgeState}" title="${badgeTitle}">${badgeState}${offline?"":conf}${stale?" (stale)":""}</span></div>
+      <span class="badge ${badgeState}" title="${badgeTitle}">${badgeState}${offline?"":conf}${stale?" (stale)":""}</span>${degradedBadge}</div>
     <div class="metrics">${m.summary||""} ${gt}</div>
     <table class="sens">${rows}</table>
     ${scLine}

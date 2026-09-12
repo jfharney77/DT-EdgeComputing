@@ -6,6 +6,15 @@ telemetry_topic: home/ev_charger/telemetry
 
 triage_backend: rules        # "slm" to use the Ollama model (always falls back to rules)
 model: "llama3.2"           # an installed Ollama model (see `ollama list`)
+
+# SLM fail-safe (improvement spec 2026-09-11 #2). The model call sits on a control loop,
+# so it gets a hard deadline and a circuit breaker: `failure_threshold` consecutive
+# deadline misses (or unreachable calls) fall triage back to the rule agent, announce
+# `{root}/{device_id}/degraded`, and re-probe the model every `retry_after_s`.
+slm:
+  timeout_s: 8
+  failure_threshold: 3
+  retry_after_s: 60
 context_window:               # Context Visualizer export (spec 10)
   enabled: false
   out_dir: twin/cv_states

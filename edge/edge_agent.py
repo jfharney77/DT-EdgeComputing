@@ -33,6 +33,10 @@ class EdgeAgent:
         # broker-free self-tests need no model; run_edge injects the SLM (edge.slm) when
         # the config asks for it. Both honour the same verdict schema.
         self.classify = classify or rules.classify
+        # Fail-safe tier (improvement spec 2026-09-11 #2): an SLM classifier carries a
+        # circuit breaker; the agent owns announcing its transitions on the bus.
+        self.breaker = getattr(self.classify, "breaker", None)
+        self._degraded_announced: bool | None = None
 
         self.device_id = cfg["device_id"]
         self.machine = cfg["machine"]
@@ -191,6 +195,7 @@ class EdgeAgent:
         verdict = self.classify(latest, trends, eff, self.cause_map)
         state = verdict["state"]
 
+        self._publish_degraded(now)
         self._publish_status(verdict, eff, now)
         self._last_heartbeat = now
 
@@ -236,6 +241,30 @@ class EdgeAgent:
     def _active_thresholds(self, eff: dict) -> dict:
         return {s: round(r["alarm"], 2) for s, r in eff.items()}
 
+    def degraded(self) -> bool:
+        """True when the model tier is out and triage is running on rules (improvement #2)."""
+        return bool(self.breaker and self.breaker.degraded)
+
+    def _publish_degraded(self, now: float) -> None:
+        """Announce breaker transitions on `{root}/{device}/degraded` (retained), so the twin
+        can badge the device without inferring it from missing latency."""
+        if self.breaker is None:
+            return
+        for t in self.breaker.drain_transitions():
+            self._degraded_announced = t["degraded"]
+            self.publish(self.topics["degraded"], {
+                "schema_version": topics.MESSAGE_SCHEMA_VERSION,
+                "device_id": self.device_id,
+                "machine": self.machine,
+                "ts": _now_iso(),
+                "degraded": t["degraded"],
+                "reason": t["reason"],
+                "consecutive_failures": t["consecutive_failures"],
+                "tier": "rules" if t["degraded"] else "slm",
+            }, qos=1, retain=True)
+            self._log(f"tier {'DEGRADED → rules' if t['degraded'] else 'restored → slm'} "
+                      f"({t['reason']})")
+
     def _shedding(self, now: float) -> bool:
         return self._peer_mode == "shed_load" and now < self._peer_until
 
@@ -250,6 +279,7 @@ class EdgeAgent:
             "summary": verdict["summary"],
             "active_thresholds": self._active_thresholds(eff),
             "load_shed": self._shedding(now),
+            "degraded": self.degraded(),
         }, qos=0, retain=True)
 
     def _publish_status_simple(self, note: str, now: float) -> None:
@@ -261,6 +291,7 @@ class EdgeAgent:
             "state": "NORMAL",
             "note": note,
             "load_shed": self._shedding(now),
+            "degraded": self.degraded(),
         }, qos=0, retain=True)
 
     def _implicated(self, eff: dict, latest: dict) -> dict | None:
