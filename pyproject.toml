@@ -1,0 +1,32 @@
+# Tooling config only — this project is not packaged/installed (improvement spec #5).
+
+[tool.ruff]
+line-length = 100          # matches the existing style in common/, edge/, central/
+target-version = "py312"
+extend-exclude = ["common/cv_export.py"]   # vendored verbatim from context_window/
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM"]
+ignore = [
+  "B008",    # function call in a default arg — the injected clock/publish idiom
+  "SIM108",  # ternaries are not always clearer than the if/else the code uses
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["common", "edge", "central"]
+exclude = "common/cv_export.py"
+ignore_missing_imports = true     # paho-mqtt / yaml stubs are not installed in CI
+# Deliberately not --strict yet: this codebase is untyped in places and a strict gate on
+# day one would mean either a wall of errors or a wall of `# type: ignore`. The gate starts
+# here and can be tightened file by file.
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+module = ["common.cv_export"]
+ignore_errors = true

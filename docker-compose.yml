@@ -58,6 +58,13 @@ services:
     environment:
       MQTT_HOST: mosquitto          # fault buttons publish to sim control topics
       TWIN_STATE_FILE: /data/state.json   # live state from the mirror's shared volume
+      # The dashboard defaults to binding 127.0.0.1, which inside a container makes the
+      # published port dead — bind the container interface instead. Binding non-locally
+      # means a token is required (spec 16 R4), so the demo stack ships a well-known one;
+      # override it with DASHBOARD_TOKEN in the environment for anything real. Open
+      # http://localhost:8077/?token=$DASHBOARD_TOKEN once and the page remembers it.
+      DASHBOARD_BIND: 0.0.0.0
+      DASHBOARD_TOKEN: ${DASHBOARD_TOKEN:-dt-edge-demo}
     volumes:
       - twindata:/data
     ports:

@@ -1,2 +1,5 @@
 # Dev/test dependencies (spec 11). The runtime core stays stdlib + requirements.txt.
 pytest>=8.0
+pytest-cov>=5.0      # coverage floor in CI (improvement spec 2026-09-11 #5)
+ruff>=0.6            # lint job
+mypy>=1.11           # type gate on common/, edge/, central/

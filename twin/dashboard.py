@@ -189,9 +189,16 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------------- GET
     def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/healthz":
+            # Liveness only — no state, no config, no token. Container orchestrators and
+            # the Compose smoke test need a probe that works before anyone has a
+            # credential (improvement spec #5). Never add anything sensitive here.
+            return self._json({"ok": True, "service": "twin-dashboard",
+                               "mqtt_mode": MQTT_MODE})
         if not self._token_ok():                        # GETs leak state too (spec 16 R4)
             return self._json({"error": "unauthorized"}, 401)
-        self.path = urllib.parse.urlparse(self.path).path   # strip ?token=… for routing
+        self.path = path                                # strip ?token=… for routing
         if self.path in ("/", "/index.html"):
             return self._send_static("index.html", "text/html")
         if self.path == "/api/usecases":

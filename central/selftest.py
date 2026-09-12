@@ -60,9 +60,17 @@ def drive_to_escalation(edge_path: str, sim_path: str, fault: str, severity: flo
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--central-config", default="config/central-01.yaml")
+    ap.add_argument("--central-config", default=None,
+                    help="path to a central yaml (default: the factory scenario's)")
+    ap.add_argument("--scenario", help="scenario name from config/scenarios/ — resolves "
+                                       "--central-config from its `central:` key")
     ap.add_argument("--backend", choices=["rules", "llm"], default="rules")
     args = ap.parse_args()
+    if not args.central_config:
+        try:
+            args.central_config = scenarios.load(args.scenario or "factory")["central"]
+        except ValueError as exc:
+            ap.error(str(exc))
 
     cfg = load_config(args.central_config)
     diagnose = llm.make_llm_diagnoser(cfg) if args.backend == "llm" else None

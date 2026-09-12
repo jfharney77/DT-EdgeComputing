@@ -52,6 +52,8 @@ services:
     <<: *app
     command: python -m twin.dashboard
     environment:
+      DASHBOARD_BIND: 0.0.0.0
+      DASHBOARD_TOKEN: ${DASHBOARD_TOKEN:-dt-edge-demo}
       MQTT_HOST: mosquitto
       TWIN_STATE_FILE: /data/state.json
     volumes:

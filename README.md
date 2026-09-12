@@ -258,6 +258,26 @@ negative class; "prompt tokens/decision" is a deterministic ~4-chars/token estim
 window prompt each triage would send, so rules and SLM backends are comparable without a
 live model.
 
+### CI
+
+`.github/workflows/ci.yml` runs four gates on every push and pull request:
+
+| job | what it gates |
+|---|---|
+| `lint` | `ruff` + `mypy` over `common/`, `edge/`, `central/` (config in `pyproject.toml`) |
+| `unit` | `pytest` with a coverage floor, `USE_CASES.md` freshness, and the broker-free harness self-tests |
+| `smoke` | `docker compose up` on the factory stack, then `scripts/smoke_compose.sh` |
+| `integration` | the `-m integration` tests against a live Mosquitto container |
+
+`smoke` is the one that was missing: it brings the Compose stack up, waits on the twin
+dashboard's unauthenticated `/healthz`, injects one canned fault, and asserts that the
+escalation reached `central/` and produced a diagnosis — then tears everything down.
+Triage and diagnosis run on the rule backends, so nothing pulls a model and the run stays
+inside five minutes. Run it yourself with `scripts/smoke_compose.sh`.
+
+The coverage floor can be re-derived without `pytest-cov` using the stdlib:
+`python3 scripts/measure_coverage.py --min 60`.
+
 **Hardened broker (auth + TLS).** Generate secrets, then layer the secure overlay:
 ```bash
 scripts/gen_broker_secrets.sh                         # self-signed CA + server cert + docker/passwd

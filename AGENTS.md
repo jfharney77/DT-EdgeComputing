@@ -239,6 +239,40 @@ broker (`docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto`). See RE
   baselines). If you add a machine, add its scenario row.
 - Verification so far is via the in-process self-tests, **not** a live broker run.
 
+## Improvement spec 2026-09-11 (all five built)
+- **Reproducible benchmarks.** `experiments/run_scenarios.py` records every run to
+  `experiments/results/<UTC-stamp>/` (`manifest.json` with git SHA + Ollama digests +
+  seed + scenario config, and `raw.jsonl`); `experiments/report.py` renders it, and
+  `--diff` proves two same-seed runs differ only in timing fields. The checked-in
+  reference run is `experiments/results/baseline/` and README quotes its render verbatim
+  (a test fails if that goes stale). Use `TwinEngine(seed=...)` for a pinned run.
+- **SLM fail-safe.** `edge/slm.py` carries an `SlmBreaker`: per-call deadline
+  (`slm.timeout_s`, default 8 — read per call, so it is tunable at runtime), N consecutive
+  deadline misses or unreachable calls open the circuit, triage falls to the rule agent
+  with **no model call at all**, and one probe is let through every `slm.retry_after_s`.
+  The agent announces transitions on `{root}/{device}/degraded` (retained) and stamps
+  `degraded` on status; the dashboard shows a RULES ONLY badge. Never put a model call on
+  the control loop without a deadline and a fallback.
+- **Message contracts.** Every bus payload is a Pydantic model in `common/messages.py`
+  with a `schema_version`; publish via `common.bus.publish`, consume via
+  `common.bus.consume` (which rejects an unknown schema major or a contract violation
+  loudly). **Do not hand-roll a payload dict** — `tests/test_message_contracts.py` scans
+  for it, and pins every JSON schema to `tests/snapshots/message_schemas.json`. Refresh
+  deliberately: `python -m tests.test_message_contracts --update-snapshot`. This is the
+  one place a non-stdlib import (pydantic) sits on the core path.
+- **Scenarios.** `config/scenarios/<name>.yaml` is the single source of truth for a
+  domain; `common/scenarios.py` loads it and `registry()` returns the shape the engine and
+  dashboard already consumed. Sensors and failure modes are **derived** from the sim
+  configs and `sim/faults.py` — never restate them. `USE_CASES.md` is generated
+  (`scripts/render_use_cases.py`); the four `USE_CASE*.md` files and `config/usecases.yaml`
+  are superseded (see `DEFERRED_ACTIONS.md`). Every runner takes `--scenario NAME`.
+- **CI.** Four jobs: `lint` (ruff + mypy, config in `pyproject.toml`), `unit` (pytest with
+  a coverage floor + doc freshness + harness self-tests), `smoke`
+  (`scripts/smoke_compose.sh` against the Compose stack, waiting on the dashboard's
+  unauthenticated `/healthz`), `integration`. The compose dashboard now binds `0.0.0.0`
+  with a token — it was previously binding `127.0.0.1` inside its container, which made
+  the published `:8077` dead.
+
 ## Environment
 WSL2, Python 3.12. `pyyaml` installed; `paho-mqtt`/`numpy` are NOT. Docker is
 available (Windows host). Ollama (for Phase 3+) may run on the Windows host — see
