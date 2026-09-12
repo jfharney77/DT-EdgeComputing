@@ -1,0 +1,73 @@
+# Scenario: smart-home energy & appliance health (improvement spec 2026-09-11 #4).
+# See config/scenarios/factory.yaml for the format.
+
+name: home
+label: "Smart-home energy & appliance health"
+root: home
+blurb: "heat-pump HVAC + EV charger → home energy hub"
+image: assets/home-hub-thermostat-1.jpg
+
+central: config/central-home.yaml
+supervisor:
+  device_id: home-hub-01
+  role: "home energy hub"
+
+devices:
+  - edge: config/edge-hvac.yaml
+    sim: config/hvac.yaml
+    device_id: hvac-01
+    machine: hvac
+    role: "heat-pump HVAC"
+  - edge: config/edge-evse.yaml
+    sim: config/ev_charger.yaml
+    device_id: evse-01
+    machine: ev_charger
+    role: "EV charger"
+
+escalation:
+  confidence_below: 0.6
+  peer_cooldown_s: 30
+  correlation_window_s: 60
+  push_ttl_s: 300
+
+peer:
+  reaction: shed_load          # a high-draw announcement makes the neighbour back off
+  note: "edge→edge load-shed negotiation so the two appliances don't peak together"
+
+prompts:
+  domain: "smart-home energy and appliance health"
+  edge_role: >-
+    on-device controller triaging appliance health and managing energy use
+  central_role: >-
+    home energy hub arbitrating between appliances
+
+finetune:
+  applicable: true
+  rationale: >-
+    The same argument as the factory, with a household twist: the hub must arbitrate
+    between appliances under a hard supply limit, and a tuned model gets the
+    shed/don't-shed call right more often on cheap hardware.
+  payoffs:
+    - "Fewer nuisance escalations on a normal duty cycle"
+    - "Correct load-shed arbitration under the household supply limit"
+    - "Reliable JSON on a small model, so the controller never stalls"
+  scenarios:
+    - "Household-specific appliance schedules and tariff windows"
+    - "Distinguishing a refrigerant leak from short-cycling (high_side_pressure + superheat)"
+    - "Connector heating vs. ambient on the EVSE (terminal_temp vs. the IEC touch limit)"
+
+narrative: |
+  The same architecture with different nouns: two appliances, each with an on-device
+  model, under one household supervisor. `edge-hvac` watches a heat-pump HVAC unit and
+  `edge-evse` watches an EV charger; `central-home` is the energy hub.
+
+  The appliance-health half is the factory story: triage locally, escalate the hard
+  cases, correlate at the hub, push thresholds back down. The energy half is what the
+  domain adds — the two appliances share one supply limit, so before a high-draw cycle a
+  device announces its intent on the peer topic and its neighbour sheds load rather than
+  both peaking together. The hub arbitrates when they disagree.
+
+  The realism sensors matter here: `high_side_pressure` and `superheat` are what separate
+  a refrigerant leak from simple short-cycling, and the EVSE reports both an internal
+  `terminal_temp` and the IEC-limited touch temperature `connector_temp`, which is what
+  makes connector heating diagnosable rather than merely alarming.

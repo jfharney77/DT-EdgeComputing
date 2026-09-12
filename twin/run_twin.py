@@ -15,24 +15,24 @@ import time
 
 import yaml
 
-from common import mqtt_helpers
+from common import mqtt_helpers, scenarios
 from twin.state import TwinState
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Digital-twin state mirror (MQTT)")
-    ap.add_argument("--use-case", default="factory", help="key in config/usecases.yaml")
+    ap.add_argument("--use-case", "--scenario", dest="use_case", default="factory",
+                    help="scenario name from config/scenarios/")
     ap.add_argument("--out", default="twin/state.json")
     ap.add_argument("--host", default="localhost")
     ap.add_argument("--port", type=int, default=1883)
     ap.add_argument("--min-write-interval-s", type=float, default=0.5)
     args = ap.parse_args()
 
-    with open("config/usecases.yaml", "r", encoding="utf-8") as fh:
-        cases = yaml.safe_load(fh)
-    if args.use_case not in cases:
-        ap.error(f"unknown use case '{args.use_case}'")
-    root = cases[args.use_case]["root"]
+    try:
+        root = scenarios.load(args.use_case)["root"]
+    except ValueError as exc:
+        ap.error(str(exc))
 
     state = TwinState(root, args.use_case)
     last_write = {"t": 0.0}

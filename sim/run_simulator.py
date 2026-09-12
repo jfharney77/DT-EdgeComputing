@@ -20,7 +20,7 @@ import time
 
 import yaml
 
-from common import bus, messages
+from common import bus, messages, scenarios
 from sim.machine_simulator import MachineSimulator
 
 
@@ -50,9 +50,32 @@ def _handle_control(sim: MachineSimulator, payload: dict) -> None:
         print(f"[control] bad command {payload!r}: {exc}", file=sys.stderr)
 
 
+def _resolve_config(ap, args) -> str:
+    """``--scenario NAME --device KEY`` resolves the config (improvement spec #4);
+    ``--config PATH`` still works and wins if both are given."""
+    if args.config:
+        return args.config
+    if not args.scenario:
+        ap.error("provide --config PATH, or --scenario NAME --device KEY")
+    try:
+        sc = scenarios.load(args.scenario)
+    except ValueError as exc:
+        ap.error(str(exc))
+    if not args.device:
+        ap.error("--scenario needs --device (device_id or machine), one of: "
+                 + ", ".join(d["machine"] for d in sc["devices"]))
+    try:
+        return scenarios.device(sc, args.device)["sim"]
+    except ValueError as exc:
+        ap.error(str(exc))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Physical-process simulator")
-    ap.add_argument("--config", required=True, help="path to machine yaml")
+    ap.add_argument("--config", help="path to machine yaml")
+    ap.add_argument("--scenario", help="scenario name from config/scenarios/ "
+                                       "(with --device, resolves --config for you)")
+    ap.add_argument("--device", help="machine or device_id within --scenario")
     ap.add_argument("--dry-run", action="store_true",
                     help="print telemetry to stdout instead of publishing to MQTT")
     ap.add_argument("--ticks", type=int, default=0,
@@ -60,9 +83,10 @@ def main() -> int:
     ap.add_argument("--rate", type=float, default=None,
                     help="override publish rate in Hz")
     args = ap.parse_args()
+    config = _resolve_config(ap, args)
 
     from common import config_check
-    cfg = config_check.check_sim(load_config(args.config))    # fail fast on typos (spec 16 R5)
+    cfg = config_check.check_sim(load_config(config))    # fail fast on typos (spec 16 R5)
     rate = args.rate or cfg.get("publish_rate_hz", 1.0)
     period = 1.0 / rate
     sim = MachineSimulator(cfg)

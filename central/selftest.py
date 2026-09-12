@@ -16,6 +16,7 @@ import argparse
 
 import yaml
 
+from common import scenarios
 from central import llm
 from central.central_agent import CentralAgent
 from edge.edge_agent import EdgeAgent
@@ -25,14 +26,12 @@ from sim.machine_simulator import MachineSimulator
 
 
 def device_pairs_for_root(root: str) -> list[dict]:
-    """The edge/sim config pairs of the use case with this topic root (config/usecases.yaml),
+    """The edge/sim config pairs of the scenario with this topic root (config/scenarios/),
     so the self-test's edges match the central it is testing."""
-    with open("config/usecases.yaml", "r", encoding="utf-8") as fh:
-        cases = yaml.safe_load(fh)
-    for case in cases.values():
-        if case.get("root") == root:
-            return case["devices"]
-    raise SystemExit(f"no use case with root={root} in config/usecases.yaml")
+    try:
+        return scenarios.by_root(root)["devices"]
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 def drive_to_escalation(edge_path: str, sim_path: str, fault: str, severity: float,

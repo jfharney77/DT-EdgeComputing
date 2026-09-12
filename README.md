@@ -5,10 +5,21 @@ small language model to triage one device, coordinating peer-to-peer and escalat
 hard cases to a central device running a large language model. The same
 architecture is demonstrated on two domains:
 
-- **Use Case 1 — Factory predictive maintenance** ([`USE_CASE.md`](./USE_CASE.md)): CNC mill + hydraulic pump → plant supervisor. _Fine-tuning variant:_ [`USE_CASEalt.md`](./USE_CASEalt.md).
-- **Use Case 2 — Smart-home energy & appliance health** ([`USE_CASE_2.md`](./USE_CASE_2.md)): heat-pump HVAC + EV charger → home energy hub. _Fine-tuning variant:_ [`USE_CASE_2alt.md`](./USE_CASE_2alt.md).
+- **Factory predictive maintenance** (`--scenario factory`): CNC mill + hydraulic pump → plant supervisor.
+- **Smart-home energy & appliance health** (`--scenario home`): heat-pump HVAC + EV charger → home energy hub.
 
-📄 **Start here:** [`USE_CASE.md`](./USE_CASE.md) / [`USE_CASE_2.md`](./USE_CASE_2.md) · 🏗️ [`ARCHITECTURE.md`](./ARCHITECTURE.md) · 📐 [`specs/`](./specs/) · 🖼️ [`assets/`](./assets/ASSETS.md)
+Both are described in one generated document, [`USE_CASES.md`](./USE_CASES.md), rendered
+from [`config/scenarios/`](./config/scenarios/) — the single source of truth for what
+varies between domains (devices, escalation policy, peer behaviour, prompt framing, whether
+the fine-tuning variant applies). Adding a domain is one YAML file there plus its narrative
+block; it then appears in the document, in the dashboard's use-case selector, and in
+`--scenario NAME` on every runner. Regenerate with `python3 scripts/render_use_cases.py`.
+
+> The older `USE_CASE.md` / `USE_CASEalt.md` / `USE_CASE_2.md` / `USE_CASE_2alt.md` are
+> superseded by `USE_CASES.md` and are kept only until they are removed; see
+> [`DEFERRED_ACTIONS.md`](./DEFERRED_ACTIONS.md).
+
+📄 **Start here:** [`USE_CASES.md`](./USE_CASES.md) · 🏗️ [`ARCHITECTURE.md`](./ARCHITECTURE.md) · 📐 [`specs/`](./specs/) · 🖼️ [`assets/`](./assets/ASSETS.md)
 
 ## Status
 

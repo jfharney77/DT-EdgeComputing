@@ -1,0 +1,96 @@
+# Scenario: factory predictive maintenance (improvement spec 2026-09-11 #4).
+#
+# One scenario file per domain. Everything that varies between domains — devices, sensors,
+# failure modes, escalation thresholds, prompt framing, whether the fine-tune variant
+# applies — lives here, so adding a third domain is one YAML file and one narrative
+# section, not a fifth near-duplicate Markdown document.
+#
+# `common/scenarios.py` loads these; `scripts/render_use_cases.py` renders USE_CASES.md
+# from them; the dashboard's use-case selector lists this directory.
+
+name: factory
+label: "Factory predictive maintenance"
+root: factory
+blurb: "CNC mill + hydraulic pump → plant supervisor"
+image: assets/factory-floor-2.jpg
+
+central: config/central-01.yaml
+supervisor:
+  device_id: central-01
+  role: "plant supervisor"
+
+# Sensors and failure modes are NOT restated here: they are resolved from each device's
+# sim config and from sim/faults.py, so a scenario document can never drift from the code.
+devices:
+  - edge: config/edge-01.yaml
+    sim: config/mill.yaml
+    device_id: edge-01
+    machine: cnc_mill
+    role: "CNC milling machine"
+  - edge: config/edge-02.yaml
+    sim: config/pump.yaml
+    device_id: edge-02
+    machine: hydraulic_pump
+    role: "hydraulic pump"
+
+# Escalation policy — the numbers the narrative quotes, kept in one place.
+escalation:
+  confidence_below: 0.6        # edge escalates below this confidence
+  peer_cooldown_s: 30          # edge `peer_cooldown_s:` — gap between peer episodes
+  correlation_window_s: 60     # central's window for calling two escalations one event
+  push_ttl_s: 300              # a pushed threshold reverts after this (spec 16 R1)
+
+peer:
+  reaction: sensitize          # a neighbour's anomaly raises this device's sensitivity
+  note: "edge→edge heads-up so the neighbour pre-emptively tightens its thresholds"
+
+prompts:
+  domain: "factory predictive maintenance"
+  edge_role: >-
+    on-device maintenance triage agent
+  central_role: >-
+    plant supervisor correlating escalations across the line
+
+# The fine-tune variant is a flag in this file, not a separate document
+# (it used to be USE_CASEalt.md).
+finetune:
+  applicable: true
+  rationale: >-
+    The edge SLMs run on cheap CPU-bound hardware next to the machine, and a
+    general-purpose small model is a generalist in a specialist environment. The twin
+    already labels every sample with `_ground_truth`, so the training and evaluation
+    oracle is free.
+  payoffs:
+    - "Fewer false escalations — less upstream bandwidth and less alert fatigue"
+    - "Higher JSON validity, so fewer retries and rule fallbacks"
+    - "Domain fluency: the plant's own log shorthand and sensor signatures"
+    - "A tuned 1B can match an untuned 3B, freeing edge CPU/RAM"
+  scenarios:
+    - "Site-specific log shorthand (brg, spdl drift, RPM hunting)"
+    - "Calibrated confidence, so NORMAL/WATCH/ANOMALY match reality"
+    - "Strict JSON at 1B"
+    - "Teacher→student distillation from the central LLM's diagnoses"
+    - "A newly added sensor with no prior"
+
+narrative: |
+  A production line with two machines. `edge-01` watches a CNC milling machine,
+  `edge-02` watches a hydraulic pump, and each runs a small language model that triages
+  its own machine's telemetry in real time. `central-01` is the plant supervisor: it
+  never watches sensors directly, only the problems the edge devices could not resolve
+  on their own.
+
+  The edge tier converts recent numeric telemetry into a short situation report,
+  classifies it NORMAL / WATCH / ANOMALY with a confidence, resolves routine cases
+  locally, and escalates only when confidence is low or severity is high. The central
+  tier correlates across machines — a pump pressure drop and a mill vibration spike
+  inside the correlation window read as one shared-subsystem fault — produces a
+  root-cause hypothesis and a work order, and pushes tightened thresholds back down.
+
+  Edge devices also talk to each other: one that detects an anomaly broadcasts a
+  heads-up so its neighbour raises its own sensitivity, without a trip through the
+  centre. That is the decentralised-coordination half of the architecture.
+
+  The split earns its keep for the four classic edge reasons: triage happens beside the
+  machine in milliseconds; raw high-rate sensor streams stay local while only compact
+  escalations travel upstream; proprietary process data never leaves the line unless it
+  has to; and the line keeps triaging when the uplink is down.

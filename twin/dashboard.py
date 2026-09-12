@@ -27,7 +27,7 @@ from pathlib import Path
 
 import yaml
 
-from common import obs, ollama
+from common import obs, ollama, scenarios
 from edge import slm
 from sim import faults as sim_faults
 from twin.engine import TwinEngine
@@ -51,7 +51,7 @@ MODEL_RE = re.compile(r"^[A-Za-z0-9._:\-]+$")
 
 ROOT = Path(__file__).resolve().parent.parent       # repo root
 STATIC = Path(__file__).resolve().parent / "static"
-USECASES = ROOT / "config" / "usecases.yaml"
+SCENARIOS = ROOT / "config" / "scenarios"
 ACTIVE = ROOT / "config" / "active.yaml"
 CV_STATES = ROOT / "twin" / "cv_states"
 
@@ -78,7 +78,7 @@ def _mqtt_client():
 def _sim_control_topic(machine: str) -> str | None:
     """The control topic the given machine's simulator listens on (read from its sim
     config), so fault buttons can inject over MQTT in compose mode."""
-    cases = _load(USECASES)
+    cases = scenarios.registry(str(SCENARIOS))
     for case in cases.values():
         for pair in case.get("devices", []):
             scfg = _load(ROOT / pair["sim"])
@@ -138,7 +138,7 @@ def _active_usecase() -> str:
 
 
 def _devices(usecase: str) -> list[dict]:
-    cases = _load(USECASES)
+    cases = scenarios.registry(str(SCENARIOS))
     case = cases.get(usecase, {})
     out = []
     for pair in case.get("devices", []):
@@ -157,7 +157,7 @@ def _devices(usecase: str) -> list[dict]:
 
 
 def _config_path(device_id: str) -> Path | None:
-    for case in _load(USECASES).values():
+    for case in scenarios.registry(str(SCENARIOS)).values():
         for pair in case.get("devices", []):
             p = ROOT / pair["edge"]
             if _load(p).get("device_id") == device_id:
@@ -195,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in ("/", "/index.html"):
             return self._send_static("index.html", "text/html")
         if self.path == "/api/usecases":
-            return self._json({"usecases": _load(USECASES), "active": _active_usecase()})
+            return self._json({"usecases": scenarios.registry(str(SCENARIOS)), "active": _active_usecase()})
         if self.path == "/api/active":
             return self._json({"use_case": _active_usecase()})
         if self.path == "/api/models":
@@ -316,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/api/active":
             uc = payload.get("use_case")
-            if uc not in _load(USECASES):
+            if uc not in scenarios.registry(str(SCENARIOS)):
                 return self._json({"error": "unknown use_case"}, 400)
             _set_top_scalar(ACTIVE, "use_case", uc)
             return self._json({"use_case": uc, "devices": _devices(uc)})

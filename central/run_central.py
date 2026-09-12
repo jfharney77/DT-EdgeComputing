@@ -14,16 +14,25 @@ import sys
 
 from central import llm
 from central.central_agent import CentralAgent
-from common import mqtt_helpers, topics
+from common import mqtt_helpers, scenarios, topics
 from edge.run_edge import load_config
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Central node agent")
-    ap.add_argument("--config", required=True, help="path to central yaml")
+    ap.add_argument("--config", help="path to central yaml")
+    ap.add_argument("--scenario", help="scenario name from config/scenarios/ — resolves "
+                                       "--config from the scenario's `central:` key")
     ap.add_argument("--backend", choices=["rules", "llm"], default=None,
                     help="override diagnosis_backend in the config")
     args = ap.parse_args()
+    if not args.config:
+        if not args.scenario:
+            ap.error("provide --config PATH or --scenario NAME")
+        try:
+            args.config = scenarios.load(args.scenario)["central"]
+        except ValueError as exc:
+            ap.error(str(exc))
 
     cfg = load_config(args.config)
     backend = args.backend or cfg.get("diagnosis_backend", "rules")

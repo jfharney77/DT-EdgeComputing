@@ -19,7 +19,7 @@ import yaml
 
 from central import llm
 from central.central_agent import CentralAgent
-from common import config_check, topics
+from common import config_check, scenarios, topics
 from common.inproc_bus import InProcBus
 from edge import slm
 from edge.edge_agent import EdgeAgent
@@ -27,8 +27,10 @@ from edge.run_edge import load_config
 from sim.machine_simulator import MachineSimulator
 from twin.state import TwinState
 
-# Which central config backs each use-case root.
-_CENTRAL_FOR_ROOT = {"factory": "config/central-01.yaml", "home": "config/central-home.yaml"}
+def _central_for_root(root: str) -> str:
+    """The central config backing a topic root — declared by the scenario (improvement #4),
+    so adding a domain needs no edit here."""
+    return scenarios.by_root(root)["central"]
 
 
 def _load(path: str) -> dict:
@@ -40,7 +42,7 @@ class TwinEngine:
     def __init__(self, use_case: str, tick_hz: float = 2.0,
                  edge_backend: str | None = None, central_backend: str | None = None,
                  clock=None, seed: int | None = None):
-        cases = _load("config/usecases.yaml")
+        cases = scenarios.registry()   # config/scenarios/*.yaml (improvement #4)
         if use_case not in cases:
             raise ValueError(f"unknown use case '{use_case}'")
         case = cases[use_case]
@@ -83,7 +85,7 @@ class TwinEngine:
             self.bus.subscribe(t["peer"], agent.on_peer)
 
         # Central node for this use case.
-        ccfg = load_config(_CENTRAL_FOR_ROOT[self.root])
+        ccfg = load_config(_central_for_root(self.root))
         diagnose = llm.make_llm_diagnoser(ccfg) if (central_backend or
                    ccfg.get("diagnosis_backend")) == "llm" else None
         self.central = CentralAgent(ccfg, self.bus.publish, diagnose=diagnose, **ck)

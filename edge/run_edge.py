@@ -2,6 +2,7 @@
 
 Example:
   python -m edge.run_edge --config config/edge-01.yaml
+  python -m edge.run_edge --scenario factory --device edge-01
 
 Needs a broker + a running simulator publishing telemetry. For a broker-free
 demonstration of the triage/escalation logic, use `python -m edge.selftest` instead.
@@ -14,7 +15,7 @@ import sys
 
 import yaml
 
-from common import config_check, mqtt_helpers, topics
+from common import config_check, mqtt_helpers, scenarios, topics
 from edge import slm
 from edge.edge_agent import EdgeAgent
 
@@ -24,16 +25,40 @@ def load_config(path: str) -> dict:
         return yaml.safe_load(fh)
 
 
+def _resolve_config(ap, args) -> str:
+    """``--scenario NAME --device KEY`` resolves the edge config (improvement spec #4);
+    ``--config PATH`` still works and wins if both are given."""
+    if args.config:
+        return args.config
+    if not args.scenario:
+        ap.error("provide --config PATH, or --scenario NAME --device KEY")
+    try:
+        sc = scenarios.load(args.scenario)
+    except ValueError as exc:
+        ap.error(str(exc))
+    if not args.device:
+        ap.error("--scenario needs --device (device_id or machine), one of: "
+                 + ", ".join(d["device_id"] for d in sc["devices"]))
+    try:
+        return scenarios.device(sc, args.device)["edge"]
+    except ValueError as exc:
+        ap.error(str(exc))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Edge device agent")
-    ap.add_argument("--config", required=True, help="path to edge yaml")
+    ap.add_argument("--config", help="path to edge yaml")
+    ap.add_argument("--scenario", help="scenario name from config/scenarios/ "
+                                       "(with --device, resolves --config for you)")
+    ap.add_argument("--device", help="device_id or machine within --scenario")
     ap.add_argument("--backend", choices=["rules", "slm"], default=None,
                     help="override triage_backend in the config")
     ap.add_argument("--cv-export", action="store_true",
                     help="export this device's SLM context to twin/cv_states (spec 10)")
     args = ap.parse_args()
+    config = _resolve_config(ap, args)
 
-    cfg = config_check.check_edge(load_config(args.config))   # fail fast on typos (spec 16 R5)
+    cfg = config_check.check_edge(load_config(config))   # fail fast on typos (spec 16 R5)
     status_topic = topics.status_for(cfg["root"], cfg["device_id"])
     offline = topics.offline_payload(cfg["device_id"], cfg["machine"])
     client = mqtt_helpers.connect(
