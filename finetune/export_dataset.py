@@ -19,8 +19,9 @@ import argparse
 import json
 import os
 from collections import deque
+from statistics import mean, pstdev
 
-from common import prompts, verdict
+from common import config_check, prompts, verdict
 from edge import rules
 from edge.run_edge import load_config
 from sim.machine_simulator import MachineSimulator
@@ -60,14 +61,36 @@ def derive_label(fault: str | None, severity: float, watch: float, anomaly: floa
             "recommend_escalate": True}
 
 
-def _scenarios(machine: str, severities: list[float]):
-    """(fault, severity) pairs for this asset: a no-fault NORMAL case + each applicable
-    fault across the severity range (WATCH/ANOMALY spread)."""
-    yield (None, 0.0)
+def _scenarios(machine: str, severities: list[float], seed: int,
+               holdout: set[float] = frozenset(), is_train: bool = False,
+               n_normal: int = 1):
+    """(fault, severity, sim_seed) triples for one base seed. Held-out severities are
+    excluded from *train* seeds (spec 16 R7: the test split must contain conditions never
+    trained on). NORMAL is repeated ``n_normal`` times with derived sim seeds so the class
+    balance doesn't skew fault-heavy (--balance-normal)."""
+    for j in range(n_normal):
+        yield (None, 0.0, seed if j == 0 else seed + 100003 * j)
     for f in sorted(FAULTS):
         if applies_to(f, machine):
             for s in severities:
-                yield (f, s)
+                if is_train and s in holdout:
+                    continue
+                yield (f, s, seed)
+
+
+def _separable(window: deque, shadow: deque, sensor_names, min_sep: float) -> bool:
+    """Is this (fault) window statistically distinguishable from its paired no-fault run?
+    True when ANY rule sensor's mean shifts by ≥ min_sep × the no-fault std — otherwise the
+    label would teach the model to 'detect' something inside the noise floor (spec 16 R7)."""
+    for s in sensor_names:
+        a = [w[s] for w in window if s in w]
+        b = [w[s] for w in shadow if s in w]
+        if not a or not b:
+            continue
+        denom = pstdev(b) if len(b) > 1 else 0.0
+        if abs(mean(a) - mean(b)) >= min_sep * (denom or 1e-9):
+            return True
+    return False
 
 
 def _example(edge_cfg: dict, window: deque, fault: str | None, severity: float,
@@ -86,21 +109,44 @@ def _example(edge_cfg: dict, window: deque, fault: str | None, severity: float,
 
 
 def generate(edge_cfg: dict, sim_cfg: dict, seeds: range, severities: list[float],
-             per_scenario: int, watch: float, anomaly: float):
-    """Yield (seed, example) so the caller can split by seed with no scenario leakage."""
+             per_scenario: int, watch: float, anomaly: float,
+             holdout_severities: set[float] = frozenset(), balance_normal: bool = False,
+             min_separation: float = 0.0, stats: dict | None = None):
+    """Yield (seed, example) so the caller can split by seed with no scenario leakage.
+
+    Spec 16 R7 knobs: ``holdout_severities`` never appear in train-seed examples;
+    ``balance_normal`` emits as many NORMAL scenarios as one fault's severity sweep;
+    ``min_separation`` > 0 drops fault-labeled windows indistinguishable from a paired
+    no-fault run (counted in ``stats['dropped_inseparable']``)."""
     machine = sim_cfg["machine"]
     win = edge_cfg.get("window_size", 30)
+    n_normal = len(severities) if balance_normal else 1
     for seed in seeds:
-        for fault, sev in _scenarios(machine, severities):
-            sim = MachineSimulator({**sim_cfg, "seed": seed})
+        is_train = _split(seed, seeds) == "train"
+        for fault, sev, sim_seed in _scenarios(machine, severities, seed,
+                                               holdout_severities, is_train, n_normal):
+            sim = MachineSimulator({**sim_cfg, "seed": sim_seed})
+            # Paired no-fault run (same seed → same noise) for the separability check.
+            check_sep = min_separation > 0 and fault is not None
+            shadow_sim = MachineSimulator({**sim_cfg, "seed": sim_seed}) if check_sep else None
             if fault:
                 sim.inject(fault, severity=sev, onset="immediate")
+            label_state = derive_label(fault, sev, watch, anomaly)["state"]
             window: deque = deque(maxlen=win)
+            shadow: deque = deque(maxlen=win)
             # Fill the window (first `win` steps), then sample `per_scenario` consecutive
             # full windows so trends are populated exactly as at inference time.
             for _ in range(win + per_scenario - 1):
                 window.append(sim.step()["sensors"])
+                if shadow_sim is not None:
+                    shadow.append(shadow_sim.step()["sensors"])
                 if len(window) == win:
+                    if (check_sep and label_state != "NORMAL"
+                            and not _separable(window, shadow, edge_cfg["rules"].keys(),
+                                               min_separation)):
+                        if stats is not None:
+                            stats["dropped_inseparable"] = stats.get("dropped_inseparable", 0) + 1
+                        continue
                     yield seed, _example(edge_cfg, window, fault, sev, watch, anomaly)
 
 
@@ -123,18 +169,29 @@ def main() -> int:
     ap.add_argument("--per-scenario", type=int, default=3, help="windows sampled per scenario")
     ap.add_argument("--watch", type=float, default=0.25, help="severity ≥ this ⇒ at least WATCH")
     ap.add_argument("--anomaly", type=float, default=0.55, help="severity ≥ this ⇒ ANOMALY")
+    ap.add_argument("--holdout-severities", default="",
+                    help="severities excluded from TRAIN seeds (spec 16 R7), e.g. 0.35,0.9")
+    ap.add_argument("--balance-normal", action=argparse.BooleanOptionalAction, default=True,
+                    help="emit as many NORMAL scenarios as one fault's severity sweep")
+    ap.add_argument("--min-separation", type=float, default=0.0,
+                    help="drop fault windows whose mean shift is < this many no-fault stds")
     args = ap.parse_args()
 
     edge_cfg = load_config(args.edge_config)
     sim_cfg = load_config(args.sim_config)
+    config_check.check_pair(edge_cfg, sim_cfg)                 # fail fast (spec 16 R5)
     machine = sim_cfg["machine"]
     seeds = range(args.seeds)
     sevs = [float(x) for x in args.severities.split(",")]
+    holdout = {float(x) for x in args.holdout_severities.split(",") if x}
     os.makedirs(args.out_dir, exist_ok=True)
 
+    stats: dict = {}
     buckets: dict[str, list] = {"train": [], "val": [], "test": []}
     for seed, ex in generate(edge_cfg, sim_cfg, seeds, sevs, args.per_scenario,
-                             args.watch, args.anomaly):
+                             args.watch, args.anomaly, holdout_severities=holdout,
+                             balance_normal=args.balance_normal,
+                             min_separation=args.min_separation, stats=stats):
         buckets[_split(seed, seeds)].append(ex)
 
     counts = {}
@@ -154,6 +211,11 @@ def main() -> int:
     total = sum(c[0] for c in counts.values())
     print(f"asset={machine}  total={total}  "
           f"(train/val/test = {counts['train'][0]}/{counts['val'][0]}/{counts['test'][0]})")
+    if holdout:
+        print(f"  held out of train (val/test only): severities {sorted(holdout)}")
+    if stats.get("dropped_inseparable"):
+        print(f"  dropped {stats['dropped_inseparable']} fault windows indistinguishable "
+              f"from no-fault (< {args.min_separation}σ)")
     return 0
 
 

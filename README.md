@@ -26,7 +26,11 @@ See [`specs/06-implementation-roadmap.md`](./specs/06-implementation-roadmap.md)
 capabilities: [`specs/08`](./specs/08-use-case-selection-ui.md) (use-case selector),
 [`specs/09`](./specs/09-edge-model-selection.md) (per-device model selector),
 [`specs/10`](./specs/10-context-window-integration.md) (watch each edge SLM's context
-window in the [Context Visualizer](../context_window)).
+window in the [Context Visualizer](../context_window)). Improvement rounds:
+[`specs/11`](./specs/11-testing-and-ci.md)–[`15`](./specs/15-physical-realism.md) (from
+[`CRITICISMS.md`](./CRITICISMS.md) round 1) and [`specs/16`](./specs/16-control-loop-safety-and-liveness.md)
+(round 2: control-loop safety, validated actuation, liveness/LWT, dashboard token
+integrity, self-describing UI) are all built.
 
 ## Quick start — Phase 1 (the simulator)
 
@@ -213,12 +217,25 @@ service connects with **verified** TLS + credentials via the `mqtt_helpers` env 
 (`MQTT_TLS`, `MQTT_CA`, `MQTT_USERNAME`/`MQTT_PASSWORD`) — all off by default so local runs
 stay plaintext/anonymous. Certs and the password file live in `docker/` and are gitignored.
 
-**Dashboard security & metrics (spec 14).** The dashboard binds `127.0.0.1` by default
-(`DASHBOARD_BIND=0.0.0.0` to expose it, which auto-generates an auth token); mutating
-endpoints require a CSRF header and, when set, `DASHBOARD_TOKEN`. Structured logs
+**Dashboard security & metrics (specs 14 + 16).** The dashboard binds `127.0.0.1` by default
+(`DASHBOARD_BIND=0.0.0.0` to expose it, which auto-generates an auth token). When a token is
+set, **every** endpoint requires it — open the page once as `http://host:8077/?token=…` (the
+page keeps it in sessionStorage; it is never embedded in unauthenticated HTML). Mutating
+endpoints additionally require a CSRF header, and model writes are validated against the
+Ollama tag charset + installed models. Structured logs
 (`DT_LOG_LEVEL`) correlate the escalation→diagnosis→control chain by `msg_id`, and `GET
 /metrics` exposes Prometheus counters including the **model-fallback rate** (SLM/LLM → rules)
 and call latency. Every bus message carries a `schema_version`.
+
+**Control-loop safety & liveness (spec 16).** Central→edge threshold pushes are computed
+from each device's **configured baseline** (carried in the escalation), clamped to a push
+floor, published only after passing an **actuation envelope** validator (a hallucinated
+LLM update is dropped and counted, never applied), and expire after a TTL (`push_ttl_s`,
+default 300 s) — no permanent hyper-sensitivity after an episode. Every MQTT client sets a
+retained **Last Will** (`state: OFFLINE`) so a dead node is visibly offline; the twin also
+marks machines **stale** when telemetry stops. Configs are validated at startup
+(`common/config_check.py`), and the dataset exporter grew `--holdout-severities`,
+`--balance-normal`, and `--min-separation` for honest fine-tuning splits.
 
 ## Phase 3.5 — fine-tuning the edge SLMs (optional, spec 07)
 
@@ -279,7 +296,7 @@ central/    central node — correlation + diagnosis + control push (spec 03)
 twin/       state mirror + engine + dashboard + cv_states/ (specs 05, 08–10)
 common/     MQTT helpers, in-proc bus, cv_export.py (specs 04, 05, 10)
 config/     per-device YAML configs + usecases.yaml / active.yaml
-specs/      design specifications (00–10 build; 11–15 improvements from CRITICISMS.md)
+specs/      design specifications (00–10 build; 11–16 improvements from CRITICISMS.md)
 experiments/ scenario sweep + model benchmark + resilience harnesses (phase 7)
 finetune/   dataset export + QLoRA + eval + Modelfiles (spec 07, phase 3.5)
 tests/      pytest suite + opt-in broker integration test (spec 11)

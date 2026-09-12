@@ -44,7 +44,8 @@ def main() -> int:
             state.write(args.out)
             last_write["t"] = now
 
-    client = mqtt_helpers.connect(args.host, args.port, client_id=f"twin-{args.use_case}")
+    client = mqtt_helpers.connect(args.host, args.port, client_id=f"twin-{args.use_case}",
+                                  retry_s=120)               # startup backoff (spec 16 R3)
     mqtt_helpers.subscribe_json(client, f"{root}/#", on_msg, qos=0)
     print(f"[twin] mirroring {root}/# → {args.out}", file=sys.stderr)
 

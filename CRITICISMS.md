@@ -1,19 +1,211 @@
 # CRITICISMS.md
 
-A critical review of DT-EdgeComputing from two expert lenses, gathered to seed an
-improvement spec. Nothing here is a blocker for an educational/simulation project — the
-architecture is deliberately stdlib-first and demo-oriented — but each item is a real gap
-between *this* build and a production-credible one. Items are tagged **[P1]–[P3]** by
-suggested priority.
+A critical review of DT-EdgeComputing, gathered to seed improvement specs. Nothing here is
+a blocker for an educational/simulation project — the architecture is deliberately
+stdlib-first and demo-oriented — but each item is a real gap between *this* build and a
+production-credible one. Items are tagged **[P1]–[P3]** by suggested priority.
 
-Two reviewers:
-1. **Software architecture critic** — structure, correctness, testability, security.
-2. **Manufacturing / process-engineering critic** — are the simulated assets, sensors,
-   faults, and thresholds physically realistic? (Web-researched, sources at the bottom.)
+Two review rounds:
+- **Round 1** (software-architecture critic + manufacturing-realism critic) → became
+  **specs 11–15**, all implemented. Kept below for the record; items are struck-through
+  where addressed, with the one carry-over flagged.
+- **Round 2** (§0, Fable 5 review of the post-spec-11–15 codebase, 2026-07-02) → became
+  **spec 16**, now **implemented** (P1/P2 items + the R8 usability item; the §0 P3s remain
+  spec 16's stretch list). Focuses on what the first round *created or missed*:
+  control-loop stability, the model→actuation trust boundary, liveness, and ML-pipeline
+  hygiene.
 
 ---
 
-## 1. Software architecture critique
+## 0. Round 2 — review of the hardened codebase (Fable 5, 2026-07-02)
+
+The first improvement pass fixed the low-level hygiene (shared schemas, locks, virtual
+clocks, structured logs, TLS). What remains is *systemic*: the pieces are individually
+sound, but the **closed loop they form** — edge escalates → central tightens thresholds →
+edge trips earlier → edge escalates again — was never analyzed as a control system, and the
+**trust boundaries** between model output, bus messages, and actuation are still implicit.
+
+### 0.1 Control-loop stability (the big one)
+
+- **[P1] The threshold push is a positive-feedback ratchet with no floor, expiry, or
+  revert.** The chain: (1) an edge in sustained ANOMALY re-escalates every
+  `escalate_cooldown_s` (`edge/edge_agent.py:152-155`); (2) each escalation reports the
+  *effective* thresholds — including any previously pushed override
+  (`_active_thresholds(eff)`); (3) `central/llm.py:rule_diagnose` proposes
+  `alarm × 0.9` of that **already-tightened** value; (4) the edge applies it verbatim and
+  its effective warn follows the alarm down (`_effective_rules`). Result: a fault that
+  isn't cleared drives the alarm toward zero geometrically (0.9ⁿ), and since `pushed`
+  **never expires** — there is no TTL on the edge, no reset message from central, no
+  revert on `fault_cleared` — the machine is left permanently hyper-sensitive after the
+  episode. One long demo run degrades every touched threshold irreversibly (until process
+  restart). **Verified empirically** (virtual-clock `TwinEngine`, `bearing_wear` @ 0.95,
+  400 s): the mill's `bearing_env` alarm ratcheted 3.5 → 3.15 → 2.83 → … → **0.35** in 14
+  pushes (10× tighter than baseline), and the 0.35 override was still active 120 s after
+  the fault was cleared. → Central must tighten relative to the *configured baseline* (not
+  the effective value), clamp to a floor (e.g. ≥ 0.7 × baseline), and pushes need a TTL on
+  the edge plus an explicit revert when the diagnosis clears.
+- **[P1] Model output flows to actuation unvalidated.** `common/diagnosis.py:coerce`
+  accepts **any** dict as `threshold_updates` — unknown device ids, unknown sensors,
+  non-numeric, negative, or absurd values all pass. `CentralAgent._act` publishes them
+  verbatim to any `{root}/control/{device_id}`, and the edge applies any value for a
+  sensor it knows (`on_control` checks only `s in self.rules`). An LLM hallucination
+  (`{"vibration": 0}`) puts a device into permanent ANOMALY; there is **no sanity envelope
+  on the only path where a language model actuates the system**. → Validate updates
+  against the escalation's `active_thresholds` (numeric, right device, bounded step,
+  correct direction) before publishing; edges should independently reject out-of-envelope
+  pushes (defense in depth).
+- **[P2] Central collects cross-machine telemetry but never uses it.**
+  `CentralAgent.latest_telemetry` is populated from the telemetry wildcard and then never
+  passed to `diagnose(...)` — the LLM diagnoses on escalations alone, while the module
+  docstring and system prompt claim it sees "recent telemetry snapshots" of the plant.
+  Either feed it in (bounded) or delete the subscription and the claim.
+- **[P3] Peer reactions are unbounded and unauthenticated.** Any message on
+  `{root}/peer/alert` (no schema check, no origin check beyond `from != self`) re-arms
+  `_peer_until`; a repeating peer keeps a device sensitized/shedding forever, and each
+  `shed_load` message re-publishes a status. Cap the total sensitize/shed duration per
+  episode and schema-check peer payloads.
+
+### 0.2 Correctness bugs found in review
+
+- **[P2] `edge/rules.py:compute_trends` crashes on a config mismatch.** If an edge rule
+  names a sensor the simulator never emits, `mean(<empty>)` raises `StatisticsError` on
+  every triage once the window has ≥ 4 samples. Nothing validates that
+  `edge rules ⊆ sim sensors` — the round-1 "no config validation" item (§1.4) was the one
+  item specs 11–15 **did not implement**, and this is the concrete crash it allows. →
+  Guard the empty case *and* add startup config validation (sensors↔rules cross-check,
+  required keys, value ranges).
+- **[P2] Scorecard truthiness bug at t=0.** `twin/state.py:62-63` uses
+  `if (self.onset_t and self.detect_t)` — with an injected virtual clock starting at
+  `0.0`, an onset at exactly `t=0` is falsy and time-to-detect silently reads `None`.
+  Must be `is not None` (the codebase's own harnesses start clocks at 0.0).
+- **[P2] `CentralAgent._seen` grows without bound** — every escalation `msg_id` is kept
+  forever; a long-running central is a slow memory leak. Prune alongside the correlation
+  window (it only needs to cover the re-escalation cooldown).
+- **[P3] `topics.schema_ok` crashes on a non-integer version** (`int("abc")` →
+  `ValueError` inside the handler) — the function meant to make unknown messages safe is
+  itself unsafe on malformed input. And every caller ignores its return value, so today it
+  is a log line, not a guard.
+- **[P3] Overlapping faults are invisible to the scorecard.** `TwinState._on_telemetry`
+  starts an episode only when `onset_t is None`; injecting fault B while fault A is active
+  is silently attributed to A, and A's `fault_cleared` reset wipes B's tracking. Fine for
+  single-fault demos, wrong for the experiment sweeps.
+- **[P3] The invalid-JSON retry can't help.** Both SLM and LLM paths retry `coerce`
+  failures by resending **identical messages at `temperature: 0`** — a deterministic model
+  returns the same bad output. Retry only transport errors, or perturb the retry (e.g.
+  append the validation error as a corrective turn).
+
+### 0.3 Security (post-spec-14 gaps)
+
+- **[P1] The dashboard hands its auth token to anyone who asks.** `GET /` substitutes the
+  real `DASHBOARD_TOKEN` into `index.html` (`_send_static`, `__DASH_TOKEN__`) for **any
+  unauthenticated client**. On a non-local bind the auto-generated token therefore gates
+  nothing: fetch `/`, read the token, POST away. All GETs — including `/api/state` (with
+  `_ground_truth`), `/metrics`, and the config listing — are likewise unauthenticated.
+  → The token must come from the operator's side (query-string once, or auth the GET too);
+  never inject it into an unauthenticated page.
+- **[P2] YAML injection via the model-write endpoint.** `_set_top_scalar` writes
+  `payload["model"]` into the device YAML with naive `"{value}"` quoting; a value
+  containing `"` and a newline (valid JSON) injects arbitrary top-level keys (e.g. flips
+  `triage_backend` or adds `ollama_host`). There is also no allow-list check against
+  `ollama.list_models()`. → Validate the value (charset/allow-list) before writing.
+- **[P2] Edge SLM output is prompt-injected into the central LLM.** The escalation's
+  freeform `summary`/`suspected_cause` (written by the *edge model*) is embedded verbatim
+  in the central LLM's user prompt (`central/llm.py:_user_prompt` dumps the whole
+  escalation). A misbehaving/hostile edge model can steer the plant-level diagnosis and
+  its threshold pushes — an LLM-to-LLM injection chain that ends in actuation (see 0.1).
+  → Structurally quote model-authored fields, and rely on the validated-actuation envelope
+  as the backstop.
+- **[P3] Token check is `!=`, not `hmac.compare_digest`** (timing side channel), and there
+  is no rate limiting on auth failures. Cheap fixes.
+- **[P3] Broker auth is all-or-nothing.** The secure profile authenticates clients but has
+  **no per-topic ACLs**: any authenticated client may publish `{root}/control/#` or fake
+  another machine's telemetry. Mosquitto's `acl_file` would give each principal
+  write-scope to only its own topics.
+
+### 0.4 Liveness & operations
+
+- **[P1] A dead node looks healthy forever.** No MQTT **Last Will** is set on any client,
+  edge status is `retain=True`, and `TwinState` has no staleness notion — kill an edge
+  (exactly what `experiments/resilience.py` does) and the dashboard shows its last NORMAL
+  status indefinitely. The broker knows the client died; nobody listens. → Set an LWT
+  (`status: OFFLINE`, retained) per client, and have the twin mark machines stale after
+  N× the telemetry period.
+- **[P2] Blocking model calls sit on the delivery thread.** An SLM/LLM call (30–60 s
+  timeout) runs inside `on_telemetry`/`on_escalation`. In-proc: one slow triage stalls
+  **every** simulator's tick (`TwinEngine.step_once` is serial). Over MQTT: it blocks
+  paho's single network thread — inbound messages queue and a call near the 60 s keepalive
+  risks a broker disconnect. → Budget model latency (timeout << keepalive), or move model
+  calls off the delivery thread with a stale-drop queue (skip triage of superseded
+  samples).
+- **[P3] Retained diagnosis resurrection.** `central/diagnosis` is published
+  `retain=True`, so a freshly started twin/dashboard receives a **stale** diagnosis and
+  displays it as current — there is no timestamp check on replay.
+- **[P3] No startup retry on `mqtt_helpers.connect`** — a container racing the broker
+  crashes and leans on compose `restart: unless-stopped` to converge. An exponential
+  backoff would make bring-up clean and make non-compose runs less fragile.
+
+### 0.5 Simulation & fine-tuning hygiene
+
+- **[P2] Sensor imperfections are applied *after* physical clamping** and the drift is an
+  **unbounded random walk** (`sim/machine_simulator.py:_apply_imperfections` runs after the
+  clamp loop): readings can leave declared physical bounds, and any long run drifts
+  arbitrarily far. Clamp after imperfections, bound the drift (Ornstein-Uhlenbeck-style
+  pull-back), and consider a drift-recalibration event.
+- **[P2] The fine-tuning "held-out test" barely holds anything out.** The split is by
+  seed, but the **(fault, severity) scenario grid is identical** in train/val/test —
+  test measures robustness to a fresh noise draw, not generalization to unseen severities
+  or faults. Labels also derive from the *hidden* severity with no separability check: at
+  `severity=0.35` the sensor delta can sit inside the noise floor, teaching the model to
+  "detect" the undetectable (inflated confidence, more false alarms at inference). →
+  Hold out entire severities (and ideally one fault) from training; drop or relabel
+  examples whose window is statistically indistinguishable from NORMAL.
+- **[P3] Class imbalance:** one NORMAL scenario vs. `n_faults × 5` severities per seed —
+  the exported dataset is overwhelmingly faulty, biasing a tuned model toward alarming.
+  Balance NORMAL windows (they're free to generate).
+- **[P3] All simulators share one workload phase** (same 50 s sine, `t` from each sim's
+  start, stepped together by the engine) — cross-machine load is perfectly correlated,
+  flattering the central correlator. Per-machine phase/period jitter would make
+  `line_wide` detection honest.
+- **[P3] `obs.metrics` is a process-global singleton:** sequential experiment runs and
+  concurrent engines pool their counters, and `TwinState.snapshot` merges those global
+  numbers into per-run state. Fine for one demo; wrong for the sweep harnesses. An
+  injectable registry (defaulting to the global) fixes it cheaply.
+
+### 0.6 Usability — the dashboard doesn't explain itself
+
+- **[P2] A first-time user gets no guidance at all.** The dashboard has **zero tooltips**
+  (`twin/static/index.html` contains not a single `title=`/help affordance), and its
+  labels assume you've read the specs: section headers literally say "Live twin
+  (spec 05)" and "Watch context (spec 10)", the backend toggle is an unexplained
+  `rules | slm` pair, fault buttons expose raw internal names ("inject bearing_wear",
+  "inject connector_overheat") with no hint of what they simulate or what should happen
+  next, and the scorecard shows bare metrics (`time_to_detect_s`,
+  `root_cause_correct`) with no definitions. Nothing explains the core storyline the UI
+  exists to demonstrate (inject a fault → edge triages NORMAL→WATCH→ANOMALY → escalates →
+  central diagnoses → thresholds pushed), what the NORMAL/WATCH/ANOMALY colors mean, or
+  prerequisites (that `slm` needs a reachable Ollama, that "Watch context" needs the
+  Context Visualizer app). → Every control and metric needs a **self-describing tooltip**
+  (plain-language, no spec numbers), plus a short "how this demo works" intro/legend and
+  a suggested first walkthrough ("start the twin, inject bearing_wear, watch the
+  escalation reach central"), so a user who has never seen the project can drive it
+  unaided.
+
+### 0.7 What round 2 did *not* find (for balance)
+
+The spec 11–15 work held up: schemas are genuinely single-sourced, the locks are in the
+right places, the virtual-clock determinism is real (ramps included), fallbacks are
+observable, and the broker-free test path still mirrors the MQTT path closely. The issues
+above are almost all *emergent* — loops, boundaries, lifetimes — rather than local code
+quality, which is exactly what a second review should be left with.
+
+→ **Spec 16** (`specs/16-control-loop-safety-and-liveness.md`) covers the P1/P2 items
+(**implemented** — verified by `tests/test_spec16.py`: the ratcheting scenario now
+converges to one floored push and fully reverts after clear + TTL); the P3s are listed
+there as stretch goals.
+
+---
+
+## 1. Software architecture critique (round 1 — **addressed by specs 11–14**, except §1.4 config validation → carried into spec 16)
 
 ### 1.1 Testing & verification
 - **[P1] No automated test suite or CI.** "Verification" is a set of `*/selftest.py`
@@ -104,7 +296,7 @@ the *real* (broker, threaded, multi-tenant, evolving-schema) path as solid as th
 
 ---
 
-## 2. Manufacturing / process-engineering realism critique
+## 2. Manufacturing / process-engineering realism critique (round 1 — **addressed by spec 15**)
 
 The simulator (`sim/machine_simulator.py` + `sim/faults.py` + `config/*.yaml`) models each
 sensor as `baseline + cyclic + workload_coupling·workload + gaussian_noise + fault_delta`,
@@ -182,19 +374,17 @@ whole detection/fine-tuning story.
 
 ---
 
-## 3. Toward an improvement spec (suggested groupings)
+## 3. Improvement-spec groupings (round 1 → shipped specs)
 
-- **Spec A — Test & CI hardening:** pytest-ify the selftests, add a broker-backed integration
-  test, run harnesses in CI. (1.1)
-- **Spec B — Shared core extraction:** `common/verdict.py`, `common/ollama.py`,
-  `common/jsonio.py`, config validation; kill cross-module private imports. (1.2, 1.4)
-- **Spec C — Concurrency & determinism:** lock the twin state, inject a clock into the
-  simulator, isolate bus subscribers. (1.3)
-- **Spec D — Security & observability:** dashboard auth + localhost bind, real TLS verify in
-  the secure profile, structured logging + fallback/latency metrics. (1.5)
-- **Spec E — Physical realism:** multi-rate/spectral sensing (or explicit health-index
-  framing), realistic hydraulic pressures, dual-side refrigerant + superheat, IEC-correct EV
-  temps, non-linear coupled fault signatures + sensor imperfections. (2.1–2.7)
+- **Spec A — Test & CI hardening** (1.1) → **spec 11** ✅
+- **Spec B — Shared core extraction** (1.2, 1.4) → **spec 12** ✅ *except config
+  validation, which was never built — carried into spec 16 (see §0.2)*
+- **Spec C — Concurrency & determinism** (1.3) → **spec 13** ✅
+- **Spec D — Security & observability** (1.5) → **spec 14** ✅
+- **Spec E — Physical realism** (2.1–2.7) → **spec 15** ✅
+- **Round 2 (§0)** → **spec 16** ✅ (control-loop safety, model→actuation validation,
+  dashboard token fix, liveness/LWT, sim & fine-tuning hygiene, self-describing UI;
+  P3 stretch items still open)
 
 ---
 

@@ -49,6 +49,7 @@ class _MachineView:
         self.summary = ""
         self.ground_truth_fault: str | None = None
         self.ground_truth_severity = 0.0
+        self.last_seen: float | None = None   # liveness (spec 16 R3)
         # scorecard episode tracking (reset when the fault clears)
         self.onset_t: float | None = None
         self.detect_t: float | None = None
@@ -59,8 +60,11 @@ class _MachineView:
         return rules.compute_trends(list(self._window), self.latest_sensors.keys())
 
     def scorecard(self) -> dict:
-        ttd = (self.detect_t - self.onset_t) if (self.onset_t and self.detect_t) else None
-        tte = (self.escalate_t - self.onset_t) if (self.onset_t and self.escalate_t) else None
+        # `is not None`, not truthiness — a virtual clock can put onset at exactly 0.0
+        # (spec 16 R6).
+        have_onset = self.onset_t is not None
+        ttd = (self.detect_t - self.onset_t) if (have_onset and self.detect_t is not None) else None
+        tte = (self.escalate_t - self.onset_t) if (have_onset and self.escalate_t is not None) else None
         return {
             "fault": self.ground_truth_fault,
             "detected": self.detect_t is not None,
@@ -72,10 +76,14 @@ class _MachineView:
 
 
 class TwinState:
-    def __init__(self, root: str, use_case: str = "", clock: Callable[[], float] = time.monotonic):
+    def __init__(self, root: str, use_case: str = "", clock: Callable[[], float] = time.monotonic,
+                 stale_after_s: float = 10.0):
         self.root = root
         self.use_case = use_case
         self.clock = clock
+        # Liveness (spec 16 R3): a machine whose telemetry stops for this long is marked
+        # stale in the snapshot instead of showing its last status forever.
+        self.stale_after_s = stale_after_s
         # The engine thread writes via apply() while the dashboard's HTTP thread reads via
         # snapshot(); this lock makes each a consistent, non-interleaved operation (spec 13 R1).
         self._lock = threading.Lock()
@@ -120,6 +128,7 @@ class TwinState:
         mv = self._mv(machine)
         mv.device_id = p.get("device_id", mv.device_id)
         mv.latest_sensors = sensors
+        mv.last_seen = self.clock()
         mv._window.append(sensors)
         gt = p.get("_ground_truth") or {}
         fault = gt.get("active_fault")
@@ -139,6 +148,11 @@ class TwinState:
             return
         mv = self._mv(machine)
         state = p.get("state", "NORMAL")
+        if state == "OFFLINE":       # LWT / clean-shutdown status (spec 16 R3)
+            mv.edge_state = "OFFLINE"
+            self._event("offline", machine=machine,
+                        summary=f"{p.get('device_id') or machine} went offline")
+            return
         if "confidence" in p:        # a real triage status (not a heartbeat/note)
             self._triage_count += 1
         mv.edge_state = state
@@ -190,9 +204,12 @@ class TwinState:
     def _snapshot_locked(self) -> dict:
         machines = {}
         active_faults = []
+        now = self.clock()
         for name, mv in self.machines.items():
             machines[name] = {
                 "device_id": mv.device_id,
+                "stale": (mv.last_seen is not None
+                          and (now - mv.last_seen) > self.stale_after_s),
                 "latest_sensors": mv.latest_sensors,
                 "trend": mv.trend(),
                 "edge_state": mv.edge_state,

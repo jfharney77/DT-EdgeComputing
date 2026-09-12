@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from central import llm
+from common import diagnosis as diag_schema
 from common import obs, topics
 
 _LOG = obs.get_logger("central.agent")
@@ -43,8 +44,11 @@ class CentralAgent:
         self.window_s = cfg.get("correlation_window_s", 60)
 
         # recent escalations within the correlation window, plus a de-dupe set of msg_ids
+        # (bounded: pruned alongside the window so a long-running central doesn't leak,
+        # spec 16 R6 — it only needs to cover the edges' re-escalation cooldown).
         self.recent = deque()              # (mono_ts, escalation)
         self._seen: set[str] = set()
+        self._seen_q = deque()             # (mono_ts, msg_id) in arrival order
         self.latest_telemetry: dict = {}   # machine -> last sensor sample (context)
         self.last_diagnosis: dict | None = None
 
@@ -60,15 +64,21 @@ class CentralAgent:
             self.latest_telemetry[machine] = sensors
 
     def on_escalation(self, _topic: str, esc: dict) -> None:
-        topics.schema_ok(esc, _LOG)                       # flag unknown schema (spec 14 R5)
+        if not topics.schema_ok(esc, _LOG):               # drop unknown schema (spec 16 R6)
+            return
+        if not esc.get("device_id") or not esc.get("machine"):
+            _LOG.warning("central %s: malformed escalation (no device/machine) — dropped",
+                         self.device_id)
+            return
+        now = self.clock()
+        self._prune(now)
         msg_id = esc.get("msg_id")
         if msg_id and msg_id in self._seen:
             return  # idempotent: ignore duplicate escalations (edge retries on cooldown)
         if msg_id:
             self._seen.add(msg_id)
+            self._seen_q.append((now, msg_id))
 
-        now = self.clock()
-        self._prune(now)
         correlated = [e for _, e in self.recent if e["device_id"] != esc["device_id"]]
         self.recent.append((now, esc))
 
@@ -76,22 +86,29 @@ class CentralAgent:
                   + (f"; {len(correlated)} correlated" if correlated else ""))
 
         diagnosis = self.diagnose(esc, correlated, self.relationships)
-        self._act(diagnosis, esc)
+        self._act(diagnosis, esc, correlated)
 
     # --------------------------------------------------------------- correlation
     def _prune(self, now: float) -> None:
         while self.recent and (now - self.recent[0][0]) > self.window_s:
             self.recent.popleft()
+        while self._seen_q and (now - self._seen_q[0][0]) > 2 * self.window_s:
+            _, old = self._seen_q.popleft()
+            self._seen.discard(old)
 
     # ------------------------------------------------------------------ outbound
-    def _act(self, diagnosis: dict, esc: dict) -> None:
+    def _act(self, diagnosis: dict, esc: dict, correlated: list | None = None) -> None:
         self.last_diagnosis = diagnosis
         msg_id = esc.get("msg_id")
         action = diagnosis.get("recommended_action", "")
 
         # 1) Control push to each device with a threshold update (spec 04 shape: the edge's
         #    on_control expects a flat {sensor: value} under "threshold_updates").
-        updated = diagnosis.get("threshold_updates") or {}
+        #    Validated first (spec 16 R2): only escalated devices, known sensors, numeric
+        #    values inside the push envelope — an LLM hallucination stops here, not on the bus.
+        updated = diag_schema.validate_updates(diagnosis.get("threshold_updates"),
+                                               esc, correlated)
+        ttl = self.cfg.get("push_ttl_s", 300)
         for device_id, sensor_updates in updated.items():
             if not sensor_updates:
                 continue
@@ -101,9 +118,10 @@ class CentralAgent:
                 "ts": _now_iso(),
                 "ack_of": msg_id,
                 "threshold_updates": sensor_updates,
+                "ttl_s": ttl,                     # edge reverts to baseline after this (R1)
                 "instruction": action,
             }, qos=1, retain=False)
-            self._log(f"pushed thresholds to {device_id}: {sensor_updates}")
+            self._log(f"pushed thresholds to {device_id}: {sensor_updates} (ttl={ttl}s)")
 
         # 2) Always acknowledge the escalating device (even if no threshold change).
         if esc["device_id"] not in updated:

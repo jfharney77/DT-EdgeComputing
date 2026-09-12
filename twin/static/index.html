@@ -9,7 +9,8 @@
           --accent:#4ea1ff; --ok:#3fb950; --warn:#d29922; }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
-  header { padding:18px 24px; border-bottom:1px solid var(--line); }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex;
+           justify-content:space-between; align-items:center; gap:12px; }
   header h1 { margin:0; font-size:18px; }
   header p { margin:4px 0 0; color:var(--mut); font-size:13px; }
   main { max-width:920px; margin:0 auto; padding:24px; }
@@ -42,6 +43,16 @@
   .note { color:var(--mut); font-size:12px; background:var(--panel); border:1px solid var(--line);
           border-radius:8px; padding:10px 14px; }
   .toggle { display:flex; }
+  /* --- intro / help --- */
+  .intro { background:var(--panel); border:1px solid var(--accent); border-radius:10px;
+           padding:14px 18px; margin-bottom:18px; font-size:13px; }
+  .intro h3 { margin:0 0 6px; font-size:15px; }
+  .intro ol { margin:8px 0 0 18px; padding:0; }
+  .intro .legend { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; align-items:center; }
+  .intro .close { float:right; }
+  button.help { border-radius:50%; width:28px; height:28px; padding:0; font-weight:700; }
+  .banner { background:#3a1a1d; color:#ff6b74; border:1px solid #ff6b74; border-radius:8px;
+            padding:10px 14px; margin-bottom:14px; display:none; }
   /* --- twin --- */
   .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
   button.go { background:var(--ok); border-color:var(--ok); color:#001; font-weight:600; }
@@ -50,9 +61,11 @@
   @media (max-width:760px){ .grid { grid-template-columns:1fr; } }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
   .panel h3 { margin:0 0 2px; font-size:15px; }
+  .panel.stale { opacity:.55; border-style:dashed; }
   .badge { font-size:11px; font-weight:600; padding:2px 9px; border-radius:20px; }
   .NORMAL { background:#1f3326; color:var(--ok); } .WATCH { background:#3a3115; color:var(--warn); }
   .ANOMALY { background:#3a1a1d; color:#ff6b74; }
+  .OFFLINE { background:#222933; color:var(--mut); }
   table.sens { width:100%; border-collapse:collapse; margin-top:8px; font-size:13px; }
   table.sens td { padding:2px 4px; border-bottom:1px solid var(--line); }
   table.sens td.n { color:var(--mut); } table.sens td.v { text-align:right; font-variant-numeric:tabular-nums; }
@@ -70,38 +83,72 @@
   .ev .ty { width:96px; font-weight:600; }
   .ty-escalation{color:var(--warn);} .ty-diagnosis{color:var(--accent);} .ty-control{color:var(--ok);}
   .ty-fault_onset{color:#ff6b74;} .ty-peer{color:#c08bff;} .ty-fault_cleared{color:var(--mut);}
+  .ty-offline{color:var(--mut);}
   .metrics { color:var(--mut); font-size:12px; margin-top:8px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>DT-EdgeComputing — Control Panel</h1>
-  <p id="sub">Select a use case and choose a model per edge device · <span id="ollama"></span></p>
+  <div>
+    <h1>DT-EdgeComputing — Control Panel</h1>
+    <p id="sub">Pick a scenario, choose an AI model per device, then run the live twin ·
+      <span id="ollama" title="Whether a local Ollama server (which hosts the language models) answered. If unreachable, devices still work using their built-in threshold rules."></span></p>
+  </div>
+  <button class="help" id="helpBtn" title="Show the “How this demo works” guide again">?</button>
 </header>
 <main>
-  <h2>Use case</h2>
+  <div class="banner" id="banner"></div>
+
+  <div class="intro" id="intro" hidden>
+    <button class="close" id="introClose" title="Hide this guide (the ? button in the header brings it back)">✕ dismiss</button>
+    <h3>How this demo works</h3>
+    <p>This page drives a <b>digital twin</b> of small factory / smart-home equipment. Each
+    machine has a simulator producing sensor readings, an <b>edge agent</b> that watches those
+    readings and rates the machine <b>NORMAL → WATCH → ANOMALY</b>, and a <b>central
+    supervisor</b> that receives escalations, diagnoses the root cause, and pushes tighter
+    alert thresholds back to the device. You inject faults and watch that whole chain react.</p>
+    <ol>
+      <li>Press <b>▶ Start twin</b> below — machine panels appear and update live.</li>
+      <li>Press an <b>inject …</b> button on a machine (try <i>bearing wear</i> on the mill).</li>
+      <li>Watch its badge go NORMAL → WATCH → ANOMALY, then follow the <b>timeline</b>:
+          escalation → diagnosis → control (thresholds pushed back to the device).</li>
+      <li>Press <b>clear</b> to remove the fault and watch it recover.</li>
+    </ol>
+    <div class="legend">
+      <b>Legend:</b>
+      <span class="badge NORMAL" title="All sensors inside their normal range">NORMAL</span>
+      <span class="badge WATCH" title="A sensor passed its warning level — being watched, not yet escalated">WATCH</span>
+      <span class="badge ANOMALY" title="A sensor passed its alarm level — the edge agent escalates to the central supervisor">ANOMALY</span>
+      <span class="badge OFFLINE" title="The device stopped reporting (crashed or disconnected)">OFFLINE</span>
+      <span title="Value is trending up over the last few readings"><span class="trend rising">▲</span> rising</span>
+      <span title="Value is trending down"><span class="trend falling">▼</span> falling</span>
+      <span title="The alert threshold currently in force for that sensor (⌀ marks one pushed down by the central supervisor)">⌀ active threshold</span>
+    </div>
+  </div>
+
+  <h2 title="Two independent scenarios share the same architecture — switching changes which machines and agents run">Use case</h2>
   <div class="cases" id="cases"></div>
 
-  <h2 style="margin-top:28px">Edge devices</h2>
+  <h2 style="margin-top:28px" title="One agent per machine. Configure how each one makes its NORMAL/WATCH/ANOMALY decision">Edge devices</h2>
   <div id="devices"></div>
 
   <div class="note" id="cvnote"></div>
 
-  <h2 style="margin-top:28px">Live twin (spec 05)</h2>
+  <h2 style="margin-top:28px" title="Runs the whole chain (simulators → edge agents → central supervisor) inside this app — no extra services needed">Live twin</h2>
   <div class="bar">
-    <button id="twinBtn" class="go">▶ Start twin</button>
+    <button id="twinBtn" class="go" title="Start the simulation: machine panels appear below and update about once a second">▶ Start twin</button>
     <span id="twinStatus" class="metrics">stopped</span>
-    <span id="twinMetrics" class="metrics"></span>
+    <span id="twinMetrics" class="metrics" title="bus = messages exchanged between simulators, edge agents and the central node · triages = health checks made by edge agents · escalations = anomalies referred to the central supervisor"></span>
   </div>
   <div class="grid" id="machines"></div>
 
   <div class="grid" style="margin-top:12px">
     <div class="panel">
-      <h3>Central diagnosis</h3>
+      <h3 title="What the central supervisor concluded from the latest escalation(s): root cause, scope (one machine or line-wide), and the action it pushed back">Central diagnosis</h3>
       <div id="central" class="metrics">—</div>
     </div>
     <div class="panel">
-      <h3>Message timeline</h3>
+      <h3 title="Everything crossing the message bus, newest first: fault injections, escalations, diagnoses, control pushes, peer alerts">Message timeline</h3>
       <div class="timeline" id="timeline"></div>
     </div>
   </div>
@@ -110,14 +157,45 @@
 <script>
 let MODELS = [], OLLAMA = "";
 
-const DASH_TOKEN = "__DASH_TOKEN__";   // injected server-side (spec 14 R1); "" when unset
+// Auth (when the server has a token): read it once from ?token=…, keep it in
+// sessionStorage, and send it with every request. Never embedded in the page itself.
+let DASH_TOKEN = sessionStorage.getItem("dash_token") || "";
+{
+  const qp = new URLSearchParams(location.search);
+  if (qp.get("token")) {
+    DASH_TOKEN = qp.get("token");
+    sessionStorage.setItem("dash_token", DASH_TOKEN);
+    history.replaceState(null, "", location.pathname);   // strip the token from the URL bar
+  }
+}
 async function api(path, method, body) {
   const opt = { method: method || "GET", headers: { "X-Requested-With": "dashboard" } };
   if (DASH_TOKEN) opt.headers["X-Auth-Token"] = DASH_TOKEN;
   if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   const r = await fetch(path, opt);
+  if (r.status === 401) {
+    const b = document.getElementById("banner");
+    b.textContent = "Unauthorized — this dashboard requires a token. Re-open it as " +
+                    location.origin + "/?token=<token> (printed in the server console).";
+    b.style.display = "block";
+    throw new Error("unauthorized");
+  }
   return r.json();
 }
+
+// Plain-language description per injectable fault (hover help on the inject buttons).
+const FAULT_INFO = {
+  bearing_wear: "Bearing wear — vibration, bearing-health index and motor temperature climb gradually until the edge agent flags an anomaly.",
+  tool_breakage: "Tool breakage — a sudden spike in acoustic energy and spindle load; an abrupt (not gradual) fault.",
+  seal_leak: "Hydraulic seal leak — outlet pressure and flow bleed away over time.",
+  intake_blockage: "Intake blockage — suction pressure drops, oil overheats, flow falls.",
+  refrigerant_leak: "Refrigerant leak — low-side pressure falls while superheat rises; the compressor overworks.",
+  short_cycling: "Compressor short-cycling — rapid stop/start: vibration, power and heat rise, but superheat stays normal (so it should NOT look like a leak).",
+  fan_motor_wear: "Fan motor wear — vibration and power draw creep up slowly.",
+  connector_overheat: "Charger connector overheating — internal terminal temperature climbs and the charger derates its current.",
+  grid_brownout: "Grid brownout — supply voltage sags, charging power collapses; sudden onset.",
+  charge_fault: "Charging fault — charge power and current drop out abruptly.",
+};
 
 function renderCases(usecases, active) {
   const el = document.getElementById("cases");
@@ -125,6 +203,7 @@ function renderCases(usecases, active) {
   for (const [key, c] of Object.entries(usecases)) {
     const div = document.createElement("div");
     div.className = "case" + (key === active ? " active" : "");
+    div.title = `Switch the whole demo to the “${c.label}” scenario — the device list and live twin below change to match`;
     div.innerHTML = `<h3>${c.label}</h3><small>${c.blurb || ""}</small>`;
     div.onclick = async () => { await api("/api/active","POST",{use_case:key}); load(); };
     el.appendChild(div);
@@ -139,6 +218,9 @@ function modelOptions(selected) {
 
 function renderDevices(devices) {
   const el = document.getElementById("devices");
+  const ollamaHint = MODELS.length
+    ? `Ollama is reachable (${MODELS.length} models installed).`
+    : `Ollama looks unreachable right now — the agent will quietly fall back to its threshold rules.`;
   el.innerHTML = "";
   for (const d of devices) {
     const div = document.createElement("div");
@@ -146,26 +228,26 @@ function renderDevices(devices) {
     div.innerHTML = `
       <div class="dev-head">
         <span><span class="id">${d.device_id}</span> <span class="machine">${d.machine}</span></span>
-        <span class="pill ${d.triage_backend}">${d.triage_backend.toUpperCase()}</span>
+        <span class="pill ${d.triage_backend}" title="${d.triage_backend==='slm' ? 'This device asks a small language model for each health verdict (threshold rules remain as fallback)' : 'This device uses built-in threshold rules — deterministic, no AI model needed'}">${d.triage_backend.toUpperCase()}</span>
       </div>
       <div class="row">
-        <label class="field">Model
+        <label class="field" title="Which locally-installed language model this device uses when its backend is set to “slm”. The list comes from your Ollama install.">Model
           <select data-dev="${d.device_id}" class="model">${modelOptions(d.model)}</select>
         </label>
-        <label class="field">Triage backend
+        <label class="field" title="How this device decides NORMAL/WATCH/ANOMALY. rules = fixed warn/alarm thresholds (no AI needed). slm = ask the selected language model, with the rules as automatic fallback. ${ollamaHint}">Triage backend
           <span class="toggle">
-            <button class="seg ${d.triage_backend==='rules'?'on':''}" data-dev="${d.device_id}" data-b="rules">rules</button>
-            <button class="seg ${d.triage_backend==='slm'?'on':''}" data-dev="${d.device_id}" data-b="slm">slm</button>
+            <button class="seg ${d.triage_backend==='rules'?'on':''}" data-dev="${d.device_id}" data-b="rules" title="Deterministic threshold rules — works with nothing else installed">rules</button>
+            <button class="seg ${d.triage_backend==='slm'?'on':''}" data-dev="${d.device_id}" data-b="slm" title="Small language model via Ollama — needs a reachable Ollama server. ${ollamaHint}">slm</button>
           </span>
         </label>
-        <label class="field">Watch context (spec 10)
+        <label class="field" title="When on, each model call is saved to a JSON file that the separate Context Visualizer app can display — you literally watch what the model was shown and what it answered. See the note below for setup.">Watch context
           <span class="toggle">
-            <button class="seg ${!d.cv_enabled?'on':''}" data-dev="${d.device_id}" data-cv="off">off</button>
-            <button class="seg ${d.cv_enabled?'on':''}" data-dev="${d.device_id}" data-cv="on">on</button>
+            <button class="seg ${!d.cv_enabled?'on':''}" data-dev="${d.device_id}" data-cv="off" title="Don't export the model's context">off</button>
+            <button class="seg ${d.cv_enabled?'on':''}" data-dev="${d.device_id}" data-cv="on" title="Export every model call for the Context Visualizer app">on</button>
           </span>
         </label>
       </div>
-      <div class="cv">Context Visualizer state file: <code>${d.cv_state}</code></div>`;
+      <div class="cv" title="The file this device writes its latest model call to (for the Context Visualizer app)">Context Visualizer state file: <code>${d.cv_state}</code></div>`;
     el.appendChild(div);
   }
   el.querySelectorAll("select.model").forEach(s => s.onchange = async e => {
@@ -209,23 +291,29 @@ function machinePanel(name, m, faultList) {
     const thr = (m.active_thresholds||{})[s];
     return `<tr><td class="n">${s}</td>
       <td class="v">${fmtNum(v)}</td>
-      <td class="trend ${tr}">${ARROW[tr]}</td>
-      <td class="n v">${thr!==undefined?("⌀ "+fmtNum(thr)):""}</td></tr>`;
+      <td class="trend ${tr}" title="short-term trend: ${tr}">${ARROW[tr]}</td>
+      <td class="n v" title="active alarm threshold for ${s}">${thr!==undefined?("⌀ "+fmtNum(thr)):""}</td></tr>`;
   }).join("");
   const conf = m.edge_confidence!=null ? ` · conf ${m.edge_confidence}` : "";
-  const gt = m.ground_truth_fault ? `<span class="bad-dot">⚠ ${m.ground_truth_fault} @${(sc.severity??"")}</span>` : "";
-  const scLine = sc.fault ? `<div class="sc">
-      <span><span class="k">detected</span> <b>${sc.detected?"yes":"no"}</b></span>
-      <span><span class="k">t-detect</span> <b>${sc.time_to_detect_s??"–"}s</b></span>
-      <span><span class="k">t-escalate</span> <b>${sc.time_to_escalate_s??"–"}s</b></span>
-      <span><span class="k">root-cause</span> <b class="${sc.root_cause_correct?'ok-dot':'bad-dot'}">${sc.root_cause_correct?"correct":"—"}</b></span>
+  const gt = m.ground_truth_fault ? `<span class="bad-dot" title="Ground truth: the fault actually injected into the simulator (the edge agent can't see this — compare it with the verdict)">⚠ ${m.ground_truth_fault}</span>` : "";
+  const offline = m.edge_state === "OFFLINE";
+  const stale = m.stale && !offline;
+  const badgeState = offline ? "OFFLINE" : m.edge_state;
+  const badgeTitle = offline ? "The device reported it went offline (or its connection dropped)"
+    : stale ? "No telemetry received recently — the device may be dead; showing its last known state"
+    : "The edge agent's current verdict for this machine";
+  const scLine = sc.fault ? `<div class="sc" title="Scorecard for the current fault episode — how well the edge agent did against the injected ground truth">
+      <span title="Did the edge agent notice anything at all?"><span class="k">detected</span> <b>${sc.detected?"yes":"no"}</b></span>
+      <span title="Seconds from fault injection until the agent first left NORMAL"><span class="k">t-detect</span> <b>${sc.time_to_detect_s??"–"}s</b></span>
+      <span title="Seconds from fault injection until the agent escalated to the central supervisor"><span class="k">t-escalate</span> <b>${sc.time_to_escalate_s??"–"}s</b></span>
+      <span title="Did the central supervisor's diagnosis name the fault that was actually injected?"><span class="k">root-cause</span> <b class="${sc.root_cause_correct?'ok-dot':'bad-dot'}">${sc.root_cause_correct?"correct":"—"}</b></span>
     </div>` : "";
   const btns = (faultList||[]).map(f =>
-    `<button data-m="${name}" data-f="${f}">inject ${f}</button>`).join("")
-    + `<button data-m="${name}" data-clear="1">clear</button>`;
-  return `<div class="panel">
+    `<button data-m="${name}" data-f="${f}" title="${FAULT_INFO[f] || ('Inject the ' + f.replace(/_/g,' ') + ' fault into the simulator')}">inject ${f}</button>`).join("")
+    + `<button data-m="${name}" data-clear="1" title="Remove the injected fault — sensors return to normal and the episode resets">clear</button>`;
+  return `<div class="panel${stale||offline?' stale':''}">
     <div class="dev-head"><h3>${name} <span class="machine">${m.device_id||""}</span></h3>
-      <span class="badge ${m.edge_state}">${m.edge_state}${conf}</span></div>
+      <span class="badge ${badgeState}" title="${badgeTitle}">${badgeState}${offline?"":conf}${stale?" (stale)":""}</span></div>
     <div class="metrics">${m.summary||""} ${gt}</div>
     <table class="sens">${rows}</table>
     ${scLine}
@@ -245,7 +333,7 @@ function renderTwin(s) {
   const d = (s.central||{}).last_diagnosis;
   document.getElementById("central").innerHTML = d ? `
     <b>${d.root_cause}</b><br>
-    <span class="badge ${d.scope==='line_wide'?'ANOMALY':'WATCH'}">${d.scope} · ${d.severity}</span>
+    <span class="badge ${d.scope==='line_wide'?'ANOMALY':'WATCH'}" title="single_machine = one machine's problem · line_wide = correlated escalations point at a shared subsystem">${d.scope} · ${d.severity}</span>
     devices: ${(d.correlated_devices||[]).join(", ")}<br>
     <i>${d.recommended_action||""}</i><br>${d.explanation||""}` : "—";
 
@@ -269,24 +357,37 @@ async function toggleTwin() {
     const f = await api("/api/faults"); FAULTS = f.faults || {};
     await api("/api/twin/start","POST",{use_case: (await api("/api/usecases")).active, tick_hz:2});
     TWIN_RUNNING = true;
-    document.getElementById("twinBtn").textContent = "■ Stop twin";
-    document.getElementById("twinBtn").className = "stop";
+    const btn = document.getElementById("twinBtn");
+    btn.textContent = "■ Stop twin";
+    btn.className = "stop";
+    btn.title = "Stop the simulation (the machine panels freeze)";
     document.getElementById("twinStatus").textContent = "running";
     POLL = setInterval(pollState, 1000); pollState();
   } else {
     await api("/api/twin/stop","POST",{});
     TWIN_RUNNING = false; clearInterval(POLL); POLL = null;
-    document.getElementById("twinBtn").textContent = "▶ Start twin";
-    document.getElementById("twinBtn").className = "go";
+    const btn = document.getElementById("twinBtn");
+    btn.textContent = "▶ Start twin";
+    btn.className = "go";
+    btn.title = "Start the simulation: machine panels appear below and update about once a second";
     document.getElementById("twinStatus").textContent = "stopped";
   }
 }
 document.getElementById("twinBtn").onclick = toggleTwin;
 
+// ------------------------------------------------------------- intro / help
+function showIntro(show) {
+  document.getElementById("intro").hidden = !show;
+  if (!show) localStorage.setItem("dt_intro_dismissed", "1");
+}
+document.getElementById("introClose").onclick = () => showIntro(false);
+document.getElementById("helpBtn").onclick = () => showIntro(true);
+if (!localStorage.getItem("dt_intro_dismissed")) showIntro(true);
+
 async function initTwinMode() {
   const mode = await api("/api/mode");
   if (mode.mqtt) {
-    // Compose mode: the twin runs as containers; just observe + inject over MQTT.
+    // Container mode: the twin already runs as services; just observe + inject over MQTT.
     const f = await api("/api/faults"); FAULTS = f.faults || {};
     TWIN_RUNNING = true;
     const btn = document.getElementById("twinBtn");
@@ -300,7 +401,8 @@ async function init() {
   const m = await api("/api/models");
   MODELS = m.models; OLLAMA = m.ollama_host;
   document.getElementById("ollama").textContent =
-    MODELS.length ? `${MODELS.length} Ollama models @ ${OLLAMA}` : `Ollama unreachable @ ${OLLAMA}`;
+    MODELS.length ? `${MODELS.length} Ollama models @ ${OLLAMA}`
+                  : `Ollama unreachable @ ${OLLAMA} — “slm” devices fall back to rules`;
   load();
   initTwinMode();
 }

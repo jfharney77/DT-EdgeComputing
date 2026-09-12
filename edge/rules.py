@@ -20,8 +20,13 @@ def compute_trends(window: List[dict], sensor_names: Iterable[str]) -> Dict[str,
         return {s: "stable" for s in sensor_names}
     k = max(1, n // 3)
     for s in sensor_names:
-        first = mean(w[s] for w in window[:k] if s in w)
-        last = mean(w[s] for w in window[-k:] if s in w)
+        head = [w[s] for w in window[:k] if s in w]
+        tail = [w[s] for w in window[-k:] if s in w]
+        if not head or not tail:      # sensor absent from the window (spec 16 R5): no trend
+            trends[s] = "stable"
+            continue
+        first = mean(head)
+        last = mean(tail)
         eps = max(0.01, 0.02 * abs(first))
         d = last - first
         trends[s] = "rising" if d > eps else "falling" if d < -eps else "stable"

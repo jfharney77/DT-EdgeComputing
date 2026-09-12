@@ -13,7 +13,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Callable
 
-from common import obs, topics
+from common import diagnosis, obs, topics
 from edge import rules
 
 _LOG = obs.get_logger("edge.agent")
@@ -47,6 +47,7 @@ class EdgeAgent:
         self.escalate_cooldown = cfg.get("escalate_cooldown_s", 30)
 
         self.pushed: dict = {}        # sensor -> alarm override pushed from central
+        self._pushed_expiry: dict = {}  # sensor -> clock time the override reverts (spec 16 R1)
         self._last_triage = -1e9
         self._last_heartbeat = -1e9
         self._last_announce = -1e9
@@ -58,6 +59,8 @@ class EdgeAgent:
         self._peer_mode = None        # "sensitize" | "shed_load" | None
         self._peer_until = 0.0
         self._peer_from = None
+        self._peer_episode_start = None  # caps total sensitize/shed time (spec 16 R6)
+        self._last_peer_msg = None       # quiet-gap detection between peer episodes
 
     # ------------------------------------------------------------------ logging
     def _log(self, msg: str) -> None:
@@ -80,37 +83,88 @@ class EdgeAgent:
         self._triage(now)
 
     def on_control(self, _topic: str, msg: dict) -> None:
-        topics.schema_ok(msg, _LOG)                       # flag unknown schema (spec 14 R5)
+        if not topics.schema_ok(msg, _LOG):               # drop unknown schema (spec 16 R6)
+            return
         ack = msg.get("ack_of")
-        updates = msg.get("threshold_updates") or {}
-        for s, val in updates.items():
-            if s in self.rules:
-                self.pushed[s] = val
-        if updates:
-            _LOG.info("edge %s: applied pushed thresholds %s (ack_of=%s)",
-                      self.device_id, updates, ack)
+        ttl = msg.get("ttl_s", 300)
+        applied = {}
+        for s, val in (msg.get("threshold_updates") or {}).items():
+            r = self.rules.get(s)
+            if r is None:
+                _LOG.warning("edge %s: ignoring push for unknown sensor %r", self.device_id, s)
+                continue
+            if val is None:                               # explicit revert (spec 16 R1)
+                self.pushed.pop(s, None)
+                self._pushed_expiry.pop(s, None)
+                applied[s] = None
+                continue
+            # Defense in depth (spec 16 R2): the edge does not trust central blindly —
+            # a push must be numeric and inside this device's own envelope around the
+            # configured baseline (per-rule `push_floor:` overrides the default band).
+            envelope_ok = (isinstance(val, (int, float)) and not isinstance(val, bool)
+                           and diagnosis.in_envelope(float(val), float(r["alarm"]),
+                                                     r["direction"],
+                                                     r.get("push_floor", diagnosis.PUSH_FLOOR)))
+            if not envelope_ok:
+                obs.metrics.incr("edge_pushes_rejected_total")
+                _LOG.warning("edge %s: REJECTED out-of-envelope push %s=%r (baseline %s)",
+                             self.device_id, s, val, r["alarm"])
+                continue
+            self.pushed[s] = val
+            self._pushed_expiry[s] = self.clock() + ttl
+            applied[s] = val
+        if applied:
+            _LOG.info("edge %s: applied pushed thresholds %s (ttl=%ss, ack_of=%s)",
+                      self.device_id, applied, ttl, ack)
         if msg.get("instruction"):
             _LOG.info("edge %s: instruction from central (ack_of=%s): %s",
                       self.device_id, ack, msg["instruction"])
 
     def on_peer(self, _topic: str, msg: dict) -> None:
+        if not topics.schema_ok(msg, _LOG):               # drop unknown schema (spec 16 R6)
+            return
         if msg.get("from") == self.device_id:
             return  # ignore our own broadcasts
         reaction = self.cfg.get("peer_reaction")
         if not reaction:
             return
         now = self.clock()
-        self._peer_until = now + self.cfg.get("peer_cooldown_s", 30)
+        cooldown = self.cfg.get("peer_cooldown_s", 30)
+        prev_msg = self._last_peer_msg
+        self._last_peer_msg = now
+        in_reaction = bool(self._peer_mode) and now < self._peer_until
+        # Cap total sensitize/shed time per episode (spec 16 R6): continuous chatter is ONE
+        # episode — once its budget is spent, further alerts are ignored until the peer has
+        # been quiet for a cooldown. A genuinely new anomaly later starts a fresh episode.
+        quiet = prev_msg is None or (now - prev_msg) >= cooldown
+        entering = not in_reaction
+        if entering:
+            if self._peer_episode_start is not None and not quiet:
+                return                                     # budget spent, peer still chattering
+            self._peer_episode_start = now
+        cap = self._peer_episode_start + self.cfg.get("peer_max_s", 120)
+        until = min(now + cooldown, cap)
+        if until <= now:
+            return                                         # episode budget exhausted
+        self._peer_until = until
         self._peer_from = msg.get("from")
         self._peer_mode = reaction
         if reaction == "sensitize":
-            self._log(f"raising sensitivity (peer {self._peer_from}: {msg.get('note')})")
-        elif reaction == "shed_load":
+            if entering:
+                self._log(f"raising sensitivity (peer {self._peer_from}: {msg.get('note')})")
+        elif reaction == "shed_load" and entering:
             self._log(f"SHEDDING LOAD (peer {self._peer_from}: {msg.get('note')})")
             self._publish_status_simple("load_shed_started", now)
 
     # --------------------------------------------------------------- core triage
     def _effective_rules(self, now: float) -> dict:
+        # Expired pushes revert to the configured baseline (spec 16 R1: no permanent
+        # hyper-sensitivity after an episode).
+        for s in [s for s, exp in self._pushed_expiry.items() if now >= exp]:
+            self.pushed.pop(s, None)
+            self._pushed_expiry.pop(s, None)
+            _LOG.info("edge %s: pushed threshold for %s expired — reverted to baseline",
+                      self.device_id, s)
         sensitizing = self._peer_mode == "sensitize" and now < self._peer_until
         f = self.cfg.get("peer_sensitivity", 0.85)
         eff = {}
@@ -242,6 +296,10 @@ class EdgeAgent:
                 "suspected_cause": verdict["suspected_cause"],
             },
             "active_thresholds": self._active_thresholds(eff),
+            # Configured baselines (spec 16 R1): central tightens relative to these — never
+            # to the effective values above, which may already carry a push (the old ratchet).
+            "baseline_thresholds": {s: {"alarm": r["alarm"], "direction": r["direction"]}
+                                    for s, r in self.rules.items()},
             "implicated": self._implicated(eff, self.window[-1]),
             "telemetry_snapshot": list(self.window)[-5:],
         }, qos=1, retain=False)

@@ -102,12 +102,14 @@ class MachineSimulator:
                     values[sensor] += delta
             gt = {"active_fault": self._fault.name, "severity": round(sev, 3)}
 
+        # Sensor imperfections first (spec 16 R7): bias/drift/dropout are part of the
+        # *reading*, so the physical clamp below still bounds what leaves the sensor.
+        self._apply_imperfections(values)  # spec 15 R6 (no-op unless configured)
+
         # Clamp to physically plausible bounds and round.
         for name, sc in self.config["sensors"].items():
             lo, hi = sc.get("clamp", [-1e9, 1e9])
             values[name] = round(min(hi, max(lo, values[name])), 2)
-
-        self._apply_imperfections(values)  # spec 15 R6 (no-op unless configured)
 
         return {
             "device_id": self.config["device_id"],
@@ -120,14 +122,17 @@ class MachineSimulator:
 
     def _apply_imperfections(self, values: Dict[str, float]) -> None:
         """Real edge sensors are messy (spec 15 R6). When ``imperfections.enabled`` is set,
-        add a constant per-sensor calibration bias, a slow drift (random walk), and occasional
-        dropouts (a stale held reading). Off by default so clean runs are unchanged."""
+        add a constant per-sensor calibration bias, a slow bounded drift, and occasional
+        dropouts (a stale held reading). Off by default so clean runs are unchanged.
+        The drift is mean-reverting (spec 16 R7) — a pull back toward zero each step — so
+        it wanders realistically but can't random-walk to infinity over a long run."""
         imp = self.config.get("imperfections")
         if not imp or not imp.get("enabled"):
             return
         bias_std = imp.get("bias_std", 0.0)
         drift_step = imp.get("drift_step", 0.0)
         dropout = imp.get("dropout_prob", 0.0)
+        revert = imp.get("drift_revert", 0.02)                  # mean-reversion strength
         for s, sc in self.config["sensors"].items():
             if s not in values:
                 continue
@@ -135,9 +140,10 @@ class MachineSimulator:
             if s not in self._bias:
                 self._bias[s] = self._rng.gauss(0.0, bias_std * scale)
                 self._drift[s] = 0.0
-            self._drift[s] += self._rng.gauss(0.0, drift_step * scale)
+            self._drift[s] += (self._rng.gauss(0.0, drift_step * scale)
+                               - revert * self._drift[s])
             v = values[s] + self._bias[s] + self._drift[s]
             if self._rng.random() < dropout:
                 v = self._last.get(s, v)                        # dropout → hold last reading
             self._last[s] = v
-            values[s] = round(v, 2)
+            values[s] = v                                       # clamped + rounded by step()

@@ -29,8 +29,11 @@ def main() -> int:
     backend = args.backend or cfg.get("diagnosis_backend", "rules")
     diagnose = llm.make_llm_diagnoser(cfg) if backend == "llm" else None
 
+    status_topic = topics.status_for(cfg["root"], cfg["device_id"])
+    offline = topics.offline_payload(cfg["device_id"])
     client = mqtt_helpers.connect(
-        cfg["mqtt"]["host"], cfg["mqtt"]["port"], client_id=f"central-{cfg['device_id']}"
+        cfg["mqtt"]["host"], cfg["mqtt"]["port"], client_id=f"central-{cfg['device_id']}",
+        will=(status_topic, offline), retry_s=120,           # LWT + startup backoff (spec 16 R3)
     )
 
     def publish(topic, payload, qos=0, retain=False):
@@ -50,6 +53,7 @@ def main() -> int:
     while stop["go"]:
         signal.pause()
 
+    mqtt_helpers.publish_json(client, status_topic, offline, qos=1, retain=True)
     client.loop_stop()
     client.disconnect()
     return 0

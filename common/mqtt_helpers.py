@@ -22,8 +22,17 @@ def _is_true(val: str | None) -> bool:
     return (val or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def connect(host: str, port: int, client_id: str):
+def connect(host: str, port: int, client_id: str,
+            will: Optional[tuple] = None, retry_s: float = 0.0):
     """Create, connect and return a started paho MQTT client (loop in a thread).
+
+    ``will``: optional ``(topic, payload_dict)`` Last Will (spec 16 R3) — the broker
+    publishes it (qos=1, retained) if this client dies without a clean DISCONNECT, so a
+    crashed node flips its retained status to OFFLINE instead of looking healthy forever.
+
+    ``retry_s``: if > 0, retry a refused initial connect with exponential backoff (capped
+    at 30 s) for up to this many seconds — long-running services ride out a broker that is
+    still starting. Default 0 keeps fail-fast semantics (tests probe by catching the raise).
 
     Optional hardening via env (phase 7) — all off by default so local/anonymous runs are
     unchanged:
@@ -32,6 +41,8 @@ def connect(host: str, port: int, client_id: str):
       MQTT_TLS_INSECURE=1            skip server-hostname verification (self-signed dev certs)
     When MQTT_TLS is on and MQTT_PORT is unset, the port defaults to 8883.
     """
+    import time
+
     import paho.mqtt.client as mqtt  # lazy import
 
     tls = _is_true(os.environ.get("MQTT_TLS"))
@@ -48,8 +59,22 @@ def connect(host: str, port: int, client_id: str):
         client.tls_set(ca_certs=os.environ.get("MQTT_CA") or None)
         if _is_true(os.environ.get("MQTT_TLS_INSECURE")):
             client.tls_insecure_set(True)
+    if will is not None:
+        will_topic, will_payload = will
+        client.will_set(will_topic, json.dumps(will_payload), qos=1, retain=True)
 
-    client.connect(host, port, keepalive=60)
+    deadline = time.monotonic() + retry_s
+    delay = 1.0
+    while True:
+        try:
+            client.connect(host, port, keepalive=60)
+            break
+        except OSError as exc:
+            if time.monotonic() + delay > deadline:
+                raise
+            print(f"[mqtt] connect to {host}:{port} failed ({exc}) — retrying in {delay:.0f}s")
+            time.sleep(delay)
+            delay = min(delay * 2, 30.0)
     client.loop_start()
     return client
 

@@ -14,7 +14,7 @@ import sys
 
 import yaml
 
-from common import mqtt_helpers
+from common import config_check, mqtt_helpers, topics
 from edge import slm
 from edge.edge_agent import EdgeAgent
 
@@ -33,9 +33,12 @@ def main() -> int:
                     help="export this device's SLM context to twin/cv_states (spec 10)")
     args = ap.parse_args()
 
-    cfg = load_config(args.config)
+    cfg = config_check.check_edge(load_config(args.config))   # fail fast on typos (spec 16 R5)
+    status_topic = topics.status_for(cfg["root"], cfg["device_id"])
+    offline = topics.offline_payload(cfg["device_id"], cfg["machine"])
     client = mqtt_helpers.connect(
-        cfg["mqtt"]["host"], cfg["mqtt"]["port"], client_id=f"edge-{cfg['device_id']}"
+        cfg["mqtt"]["host"], cfg["mqtt"]["port"], client_id=f"edge-{cfg['device_id']}",
+        will=(status_topic, offline), retry_s=120,            # LWT + startup backoff (R3)
     )
 
     def publish(topic, payload, qos=0, retain=False):
@@ -60,6 +63,8 @@ def main() -> int:
     while stop["go"]:
         signal.pause()
 
+    # Clean shutdown publishes the same OFFLINE the LWT would (spec 16 R3).
+    mqtt_helpers.publish_json(client, status_topic, offline, qos=1, retain=True)
     client.loop_stop()
     client.disconnect()
     return 0

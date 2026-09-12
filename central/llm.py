@@ -23,6 +23,9 @@ from common import diagnosis, obs, ollama
 
 _LOG = obs.get_logger("central.llm")
 
+_CORRECTIVE = ("Your previous reply was not a valid JSON object for the required schema. "
+               "Return ONLY the JSON diagnosis object now, no prose.")
+
 
 # ------------------------------------------------------------------ relationships
 def _relationship_groups(relationships: dict) -> List[set]:
@@ -72,12 +75,18 @@ def rule_diagnose(escalation: dict, correlated: List[dict], relationships: dict,
         severity = "low"
 
     # Propose a tightened alarm for the implicated sensor so the edge trips earlier.
+    # Tighten relative to the CONFIGURED baseline, never the effective (possibly already
+    # pushed) alarm — that was a 0.9ⁿ ratchet (spec 16 R1) — and clamp to the push floor.
     updates: dict = {}
     impl = escalation.get("implicated") or {}
-    s, alarm, direction = impl.get("sensor"), impl.get("alarm"), impl.get("direction", "high")
+    s = impl.get("sensor")
+    base = (escalation.get("baseline_thresholds") or {}).get(s) or {}
+    alarm = base.get("alarm", impl.get("alarm"))          # fall back for old-shape escalations
+    direction = base.get("direction", impl.get("direction", "high"))
     if s and alarm is not None:
-        new = round(alarm * tighten, 2) if direction == "high" else round(alarm / tighten, 2)
-        updates[dev] = {s: new}
+        floor = max(tighten, diagnosis.PUSH_FLOOR)        # one bounded step, never past floor
+        new = alarm * floor if direction == "high" else alarm / floor
+        updates[dev] = {s: round(new, 2)}
 
     if line_wide:
         root_cause = f"shared-subsystem fault across {', '.join(sorted(shared))} ({cause})"
@@ -155,9 +164,16 @@ def make_llm_diagnoser(cfg: dict) -> Callable:
                     {"role": "user", "content": _user_prompt(escalation, correlated, relationships)}]
         obs.metrics.incr("central_diagnose_total")
         result = None
-        for _ in range(2):
+        raw = ""
+        # One call + one corrective retry on invalid JSON (never an identical resend at
+        # temperature 0, spec 16 R6); transport errors fall straight back to the rules.
+        call_messages = messages
+        for corrective in (None, _CORRECTIVE):
+            if corrective is not None:
+                call_messages = messages + [{"role": "assistant", "content": raw},
+                                            {"role": "user", "content": corrective}]
             try:
-                raw = ollama.chat(host, model, messages, timeout)
+                raw = ollama.chat(host, model, call_messages, timeout)
             except ollama.CALL_ERRORS as exc:
                 _LOG.warning("LLM call failed (%s: %s) — falling back to rule_diagnose",
                              type(exc).__name__, exc)

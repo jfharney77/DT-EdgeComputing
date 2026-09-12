@@ -19,7 +19,7 @@ import yaml
 
 from central import llm
 from central.central_agent import CentralAgent
-from common import topics
+from common import config_check, topics
 from common.inproc_bus import InProcBus
 from edge import slm
 from edge.edge_agent import EdgeAgent
@@ -64,6 +64,7 @@ class TwinEngine:
         sim_clock = clock or time.monotonic  # sims share the (virtual or wall) clock (spec 13)
         for pair in case["devices"]:
             sim_cfg = load_config(pair["sim"])
+            config_check.check_pair(load_config(pair["edge"]), sim_cfg)  # spec 16 R5
             sim = MachineSimulator(sim_cfg, clock=sim_clock)
             self.sims[sim_cfg["machine"]] = sim
             self._sim_topics.append((sim, sim_cfg["publish_topic"]))

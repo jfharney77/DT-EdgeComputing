@@ -15,11 +15,13 @@ No new dependencies: stdlib http.server + pyyaml (already required) + the rest o
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
 import secrets
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,14 +32,22 @@ from edge import slm
 from sim import faults as sim_faults
 from twin.engine import TwinEngine
 
-# Security (spec 14 R1): bind localhost by default; privileged (mutating) endpoints require a
-# CSRF header and, if configured/necessary, an auth token. Binding to all interfaces without
-# an explicit token auto-generates one so the control plane is never open by default.
+# Security (spec 14 R1, tightened by spec 16 R4): bind localhost by default. When a token
+# is set (or auto-generated for a non-local bind), EVERY endpoint requires it — GETs leak
+# ground truth/metrics/config, and the old scheme injected the token into the page for any
+# unauthenticated visitor, which gated nothing. The operator supplies it once via
+# `http://host:8077/?token=…`; the page keeps it in sessionStorage from then on.
 BIND = os.environ.get("DASHBOARD_BIND", "127.0.0.1")
 TOKEN = os.environ.get("DASHBOARD_TOKEN")
 if not TOKEN and BIND not in ("127.0.0.1", "localhost"):
     TOKEN = secrets.token_urlsafe(16)
     print(f"[dashboard] non-local bind → generated auth token: {TOKEN}")
+if TOKEN:
+    print(f"[dashboard] auth required — open http://<host>:<port>/?token={TOKEN}")
+
+# Ollama model names: tag charset only — anything else could inject YAML through the
+# config write (spec 16 R4).
+MODEL_RE = re.compile(r"^[A-Za-z0-9._:\-]+$")
 
 ROOT = Path(__file__).resolve().parent.parent       # repo root
 STATIC = Path(__file__).resolve().parent / "static"
@@ -168,8 +178,20 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):  # quieter console
         pass
 
+    def _token_ok(self) -> bool:
+        """When a token is set, every request must carry it — header or ?token= query —
+        compared in constant time (spec 16 R4)."""
+        if not TOKEN:
+            return True
+        supplied = self.headers.get("X-Auth-Token") or urllib.parse.parse_qs(
+            urllib.parse.urlparse(self.path).query).get("token", [""])[0]
+        return hmac.compare_digest(supplied or "", TOKEN)
+
     # ------------------------------------------------------------------------- GET
     def do_GET(self):
+        if not self._token_ok():                        # GETs leak state too (spec 16 R4)
+            return self._json({"error": "unauthorized"}, 401)
+        self.path = urllib.parse.urlparse(self.path).path   # strip ?token=… for routing
         if self.path in ("/", "/index.html"):
             return self._send_static("index.html", "text/html")
         if self.path == "/api/usecases":
@@ -211,10 +233,10 @@ class Handler(BaseHTTPRequestHandler):
         f = STATIC / name
         if not f.exists():
             return self._json({"error": "missing static"}, 404)
-        text = f.read_text(encoding="utf-8")
-        if name == "index.html":       # hand the same-origin page its auth token (spec 14 R1)
-            text = text.replace("__DASH_TOKEN__", TOKEN or "")
-        body = text.encode("utf-8")
+        # NOTE: the token is deliberately NOT injected into the page (spec 16 R4) — an
+        # unauthenticated GET / must never hand out the credential. The page reads it from
+        # its own ?token= URL / sessionStorage instead.
+        body = f.read_text(encoding="utf-8").encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -224,12 +246,10 @@ class Handler(BaseHTTPRequestHandler):
     def _authorized(self) -> bool:
         """Mutating endpoints require a CSRF header, and the auth token when one is set. A
         cross-origin browser can't set a custom header without CORS, so this blocks drive-by
-        CSRF; the token gates non-local access (spec 14 R1)."""
+        CSRF; the token gates non-local access (spec 14 R1 / spec 16 R4)."""
         if self.headers.get("X-Requested-With") != "dashboard":
             return False
-        if TOKEN and self.headers.get("X-Auth-Token") != TOKEN:
-            return False
-        return True
+        return self._token_ok()
 
     # ------------------------------------------------------------------- twin demo
     def _twin_start(self, payload):
@@ -314,7 +334,17 @@ class Handler(BaseHTTPRequestHandler):
             if path is None:
                 return self._json({"error": "unknown device"}, 404)
             if field == "model":
-                _set_top_scalar(path, "model", str(payload["model"]))
+                model = str(payload.get("model", ""))
+                # Charset check blocks YAML injection through the config write; when the
+                # live Ollama install is reachable, also require a model it actually has
+                # (spec 16 R4).
+                if not MODEL_RE.match(model):
+                    return self._json({"error": "invalid model name"}, 400)
+                installed = ollama.list_models()
+                if installed and model not in installed:
+                    return self._json({"error": f"model '{model}' not in Ollama "
+                                                f"(installed: {', '.join(installed)})"}, 400)
+                _set_top_scalar(path, "model", model)
             elif field == "backend":
                 if payload.get("backend") not in ("rules", "slm"):
                     return self._json({"error": "backend must be rules|slm"}, 400)

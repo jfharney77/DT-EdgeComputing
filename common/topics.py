@@ -12,12 +12,19 @@ MESSAGE_SCHEMA_VERSION = 1
 
 
 def schema_ok(payload: dict, logger=None) -> bool:
-    """True if the payload's major schema version is understood. Flags (warns) but does not
-    hard-reject a mismatch, so a rolling upgrade degrades gracefully."""
-    ver = payload.get("schema_version", MESSAGE_SCHEMA_VERSION)
-    if int(ver) != MESSAGE_SCHEMA_VERSION and logger is not None:
+    """True if the payload's major schema version is understood. Absent ⇒ assume current;
+    unknown or malformed ⇒ warn and return False (never raise) so handlers can drop the
+    message instead of mis-parsing it (spec 16 R6)."""
+    raw = payload.get("schema_version", MESSAGE_SCHEMA_VERSION)
+    try:
+        ver = int(raw)
+    except (TypeError, ValueError):
+        if logger is not None:
+            logger.warning("malformed schema_version %r — dropping", raw)
+        return False
+    if ver != MESSAGE_SCHEMA_VERSION and logger is not None:
         logger.warning("message schema_version %s != %s (expected)", ver, MESSAGE_SCHEMA_VERSION)
-    return int(ver) == MESSAGE_SCHEMA_VERSION
+    return ver == MESSAGE_SCHEMA_VERSION
 
 
 def topics_for(cfg: dict) -> dict:
@@ -47,4 +54,21 @@ def diagnosis_for(root: str) -> str:
 def telemetry_wildcard(root: str) -> str:
     """All telemetry under a root, for the central node's context subscription."""
     return f"{root}/+/telemetry"
+
+
+def status_for(root: str, device_id: str) -> str:
+    return f"{root}/{device_id}/status"
+
+
+def offline_payload(device_id: str, machine: str | None = None, note: str = "") -> dict:
+    """Retained OFFLINE status (spec 16 R3): set as every client's MQTT Last Will and
+    published on clean shutdown, so a dead node is visibly offline instead of frozen at
+    its last healthy status."""
+    return {
+        "schema_version": MESSAGE_SCHEMA_VERSION,
+        "device_id": device_id,
+        "machine": machine,
+        "state": "OFFLINE",
+        "note": note or "connection lost",
+    }
 

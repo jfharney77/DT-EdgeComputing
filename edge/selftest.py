@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import itertools
 
-from common import ollama
+from common import config_check, ollama
 from edge import slm
 from edge.edge_agent import EdgeAgent
 from edge.run_edge import load_config
@@ -39,6 +39,7 @@ def main() -> int:
 
     edge_cfg = load_config(args.edge_config)
     sim_cfg = load_config(args.sim_config)
+    config_check.check_pair(edge_cfg, sim_cfg)  # fail fast on config typos (spec 16 R5)
     edge_cfg["triage_interval_s"] = 0  # triage every tick for a tight demo
 
     classify = slm.build_classifier(edge_cfg, backend=args.backend, cv_export=args.cv_export)

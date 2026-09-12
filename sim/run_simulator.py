@@ -61,17 +61,23 @@ def main() -> int:
                     help="override publish rate in Hz")
     args = ap.parse_args()
 
-    cfg = load_config(args.config)
+    from common import config_check
+    cfg = config_check.check_sim(load_config(args.config))    # fail fast on typos (spec 16 R5)
     rate = args.rate or cfg.get("publish_rate_hz", 1.0)
     period = 1.0 / rate
     sim = MachineSimulator(cfg)
 
     client = None
+    status_topic = offline = None
     if not args.dry_run:
-        from common import mqtt_helpers
+        from common import mqtt_helpers, topics
+        root = cfg["publish_topic"].split("/", 1)[0]
+        status_topic = topics.status_for(root, cfg["device_id"])
+        offline = topics.offline_payload(cfg["device_id"], cfg["machine"])
         client = mqtt_helpers.connect(
             cfg["mqtt"]["host"], cfg["mqtt"]["port"],
             client_id=f"sim-{cfg['machine']}",
+            will=(status_topic, offline), retry_s=120,        # LWT + backoff (spec 16 R3)
         )
         mqtt_helpers.subscribe_json(
             client, cfg["control_topic"],
@@ -98,6 +104,8 @@ def main() -> int:
         time.sleep(period)
 
     if client is not None:
+        from common import mqtt_helpers
+        mqtt_helpers.publish_json(client, status_topic, offline, qos=1, retain=True)
         client.loop_stop()
         client.disconnect()
     return 0

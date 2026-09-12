@@ -1,6 +1,7 @@
 # AGENTS.md — DT-EdgeComputing
 
 Guidance for AI agents working in this repo. (`CLAUDE.md` is an identical copy.)
+tool-agnostic agents.)
 
 ## What this project is
 A **digital twin of a hierarchical edge-LLM system**: two edge devices each run a
@@ -32,7 +33,7 @@ finetune/   dataset export + QLoRA + eval + Modelfiles (spec 07) — Phase 3.5 �
 experiments/ scenario sweep + model benchmark + resilience harnesses — Phase 7 ✅
 common/     mqtt_helpers.py, topics.py, inproc_bus.py, cv_export.py (specs 04,05,10)
 config/     per-device + central YAML + usecases.yaml/active.yaml
-specs/      00–10 build specs; 11–15 improvement specs (from CRITICISMS.md, not yet built)
+specs/      00–10 build specs; 11–16 improvement specs (all built)
 docker*     Dockerfile + compose (factory/home/secure) + docker/ — Phase 6 ✅
 assets/     architecture-matched stock images + ASSETS.md
 ```
@@ -63,7 +64,9 @@ assets/     architecture-matched stock images + ASSETS.md
   (base vs tuned on held-out test: precision/recall, false-alarm, JSON-validity, latency),
   `train_qlora.py` (Unsloth QLoRA recipe — needs GPU), `Modelfile.{mill,pump,hvac,evse}`,
   `finetune/README.md`. Export + eval run with no GPU; training/promotion documented.
-- **Roadmap Phases 1–7 + 3.5 all built.** Remaining: open improvements (see `CRITICISMS.md`).
+- **Roadmap Phases 1–7 + 3.5 all built**, plus improvement specs 11–16 (spec 16 = the
+  round-2 review, `CRITICISMS.md` §0: control-loop safety, validated actuation, liveness,
+  dashboard token integrity, config validation, dataset hygiene, self-describing UI).
 
 ## Central node design notes (spec 03)
 - Same transport-agnostic pattern as the edge: `CentralAgent(cfg, publish, clock,
@@ -114,6 +117,42 @@ assets/     architecture-matched stock images + ASSETS.md
   header + `DASHBOARD_TOKEN` when set (injected into the page as `__DASH_TOKEN__`).
 - **Secure compose verifies TLS** by default (server cert SAN=mosquitto + trusted CA);
   `MQTT_TLS_INSECURE=1` is opt-in only.
+
+## Control-loop safety & liveness (spec 16)
+- **Threshold pushes can't ratchet.** Escalations carry `baseline_thresholds` (the
+  configured rules); `central/llm.rule_diagnose` tightens relative to THOSE (never the
+  effective/pushed value), clamped to `diagnosis.PUSH_FLOOR` (0.7 × baseline). Every push
+  carries `ttl_s` (central `push_ttl_s`, default 300); the edge reverts on expiry (purged
+  in `_effective_rules`) and honours `{sensor: null}` = explicit revert. Preserve all
+  three properties (no-ratchet / floor / TTL) when touching the control loop.
+- **Actuation envelope** (`common/diagnosis.validate_updates` + `in_envelope`): central
+  publishes only validated updates (right device, sensor in that device's escalation
+  baselines, finite number, inside the envelope — rejects counted in
+  `central_updates_rejected_total`); the edge independently re-checks in `on_control`
+  (per-rule `push_floor:` overrides the band). Model output must never actuate unvalidated.
+- **Liveness:** every MQTT runner sets a retained Last Will via
+  `mqtt_helpers.connect(..., will=(topic, topics.offline_payload(...)), retry_s=120)` and
+  publishes the same OFFLINE on clean shutdown; `TwinState` marks machines
+  `stale` after `stale_after_s` (default 10 s) of no telemetry and renders `OFFLINE`
+  status. `retry_s=0` (default) keeps connect fail-fast — the integration test's skip
+  probe depends on that.
+- **Dashboard token (R4):** when `DASHBOARD_TOKEN` is set (or auto-generated), ALL
+  endpoints require it (header `X-Auth-Token` or `?token=`, compared with
+  `hmac.compare_digest`); it is never injected into the page — the operator opens
+  `/?token=…` once and the page keeps it in sessionStorage. Model writes must match
+  `MODEL_RE` and (when Ollama answers) an installed model.
+- **Config validation (R5):** `common/config_check.py` (`check_edge/check_sim/check_pair`)
+  runs in every entrypoint; `check_pair` enforces edge rules ⊆ sim sensors. Unknown
+  schema-major messages are **dropped** by `on_control`/`on_escalation`/`on_peer`.
+- **Peer cap:** continuous peer chatter is ONE episode capped at `peer_max_s` (120 s);
+  a new episode needs a quiet gap ≥ `peer_cooldown_s`.
+- **Dataset hygiene:** `finetune/export_dataset.py` has `--holdout-severities` (excluded
+  from train seeds), `--balance-normal` (default on), `--min-separation` (drop fault
+  windows indistinguishable from a paired no-fault run). SLM/LLM invalid-JSON retries
+  append a corrective turn — never resend identical messages at temperature 0.
+- **UI is self-describing (R8):** every control/metric in `twin/static/index.html` has a
+  plain-language `title=` tooltip; the intro/legend panel and FAULT_INFO map explain the
+  demo; keep user-facing strings free of spec numbers (tested in `test_spec16.py`).
 
 ## Experiments / hardening notes (phase 7)
 - The harnesses drive `TwinEngine` on an **injected virtual clock** + `step_once()` (no

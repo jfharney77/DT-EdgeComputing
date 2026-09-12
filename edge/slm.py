@@ -22,6 +22,9 @@ from edge import rules
 
 _LOG = obs.get_logger("edge.slm")
 
+_CORRECTIVE = ("Your previous reply was not a valid JSON object for the required schema. "
+               "Return ONLY the JSON verdict object now, no prose.")
+
 
 # ------------------------------------------------------------------ factory builder
 def make_slm_classifier(cfg: dict, cv_writer: Callable | None = None) -> Callable:
@@ -45,10 +48,17 @@ def make_slm_classifier(cfg: dict, cv_writer: Callable | None = None) -> Callabl
         obs.metrics.incr("edge_triage_total")
         result = None
         assistant = ""
-        for _ in range(2):  # one call + one retry
+        # One call; if the reply is invalid JSON, retry once WITH a corrective turn —
+        # resending identical messages at temperature 0 would just repeat the same bad
+        # output (spec 16 R6). Transport errors go straight to the rule fallback.
+        call_messages = messages
+        for corrective in (None, _CORRECTIVE):
+            if corrective is not None:
+                call_messages = messages + [{"role": "assistant", "content": assistant},
+                                            {"role": "user", "content": corrective}]
             try:
                 t0 = time.perf_counter()
-                assistant = ollama.chat(host, model, messages, timeout)
+                assistant = ollama.chat(host, model, call_messages, timeout)
                 obs.metrics.observe("edge_slm_latency", time.perf_counter() - t0)
             except ollama.CALL_ERRORS as exc:
                 _LOG.warning("SLM call failed (%s: %s) — will fall back to rules",
