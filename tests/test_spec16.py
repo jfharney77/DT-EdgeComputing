@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from central.central_agent import CentralAgent
-from common import config_check, diagnosis, obs, topics
+from common import config_check, diagnosis, messages, obs, topics
 from edge import rules
 from edge.edge_agent import EdgeAgent
 from edge.run_edge import load_config
@@ -27,8 +27,11 @@ def _edge(clock, publish=lambda *a, **k: None):
 
 
 def _control(updates, ttl=300):
-    return {"schema_version": topics.MESSAGE_SCHEMA_VERSION,
-            "threshold_updates": updates, "ttl_s": ttl}
+    # Built through the ControlPush contract (improvement spec 2026-09-11 #3) so the
+    # fixture produces exactly what CentralAgent puts on the bus.
+    return messages.ControlPush(**{"from": "central-01", "ts": "2026-09-11T00:00:00.000Z",
+                                   "threshold_updates": updates,
+                                   "ttl_s": ttl}).to_payload()
 
 
 # ------------------------------------------------------------------ R1: loop stability
@@ -102,7 +105,10 @@ def test_edge_refuses_out_of_envelope_push_and_honours_revert():
 
     edge.on_control("t", _control({"vibration": 0}))            # way below floor
     edge.on_control("t", _control({"vibration": base * 2}))     # loosening — also refused
-    edge.on_control("t", _control({"vibration": "3.0"}))        # non-numeric
+    # A non-numeric threshold is now refused by the ControlPush contract itself, before
+    # it ever reaches the envelope check (improvement #3).
+    edge.on_control("t", {**_control({"vibration": 3.0}),
+                          "threshold_updates": {"vibration": "3.0"}})
     assert edge.pushed == {}
 
     edge.on_control("t", _control({"vibration": round(base * 0.9, 2)}))
@@ -192,7 +198,7 @@ def test_schema_ok_never_raises_and_handlers_drop_unknown_major():
     clk = {"t": 0.0}
     edge = _edge(lambda: clk["t"])
     base = edge.rules["vibration"]["alarm"]
-    edge.on_control("t", {"schema_version": 999,
+    edge.on_control("t", {**_control({}), "schema_version": 999,
                           "threshold_updates": {"vibration": round(base * 0.9, 2)}})
     assert edge.pushed == {}                    # unknown major ⇒ dropped, not applied
 

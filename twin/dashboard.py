@@ -280,13 +280,14 @@ class Handler(BaseHTTPRequestHandler):
     def _twin_fault(self, payload, clear):
         machine = payload.get("machine")
         if MQTT_MODE:  # compose: publish to the sim's control topic over the broker
-            from common import mqtt_helpers
+            from common import messages, mqtt_helpers
             topic = _sim_control_topic(machine)
             if not topic:
                 return self._json({"error": f"no control topic for {machine}"}, 400)
-            msg = {"action": "clear"} if clear else {
-                "action": "inject", "fault": payload.get("fault"),
-                "severity": float(payload.get("severity", 0.7))}
+            # Through the SimControl contract (improvement #3) — same shape the CLI sends.
+            msg = (messages.SimControl(action="clear") if clear else messages.SimControl(
+                action="inject", fault=payload.get("fault"),
+                severity=float(payload.get("severity", 0.7)))).to_payload()
             mqtt_helpers.publish_json(_mqtt_client(), topic, msg, qos=1)
             return self._json({"ok": True, "via": "mqtt", "topic": topic})
         with _engine_lock:

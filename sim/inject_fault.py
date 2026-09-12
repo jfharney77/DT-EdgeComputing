@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from common import mqtt_helpers
+from common import messages, mqtt_helpers
 from sim.faults import FAULTS
 
 
@@ -31,17 +31,12 @@ def main() -> int:
         ap.error("provide --fault NAME or --clear")
 
     topic = f"factory/sim/control/{args.machine}"
-    if args.clear:
-        payload = {"action": "clear"}
-    else:
-        payload = {
-            "action": "inject",
-            "fault": args.fault,
-            "severity": args.severity,
-            "duration_s": args.duration,
-        }
-        if args.onset:
-            payload["onset"] = args.onset
+    # Built through the SimControl contract (improvement spec 2026-09-11 #3).
+    msg = (messages.SimControl(action="clear") if args.clear
+           else messages.SimControl(action="inject", fault=args.fault,
+                                    severity=args.severity, duration_s=args.duration,
+                                    onset=args.onset))
+    payload = msg.to_payload()
 
     client = mqtt_helpers.connect(args.host, args.port, client_id="fault-injector")
     mqtt_helpers.publish_json(client, topic, payload, qos=1)

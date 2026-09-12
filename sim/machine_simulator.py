@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable, Dict, Optional
 
+from common import messages
+
 from . import faults
 
 
@@ -111,14 +113,16 @@ class MachineSimulator:
             lo, hi = sc.get("clamp", [-1e9, 1e9])
             values[name] = round(min(hi, max(lo, values[name])), 2)
 
-        return {
-            "device_id": self.config["device_id"],
-            "machine": self.config["machine"],
-            "ts": _now_iso(),
-            "sensors": values,
-            "workload": round(workload, 3),   # exposed for operating-point context (R7)
-            "_ground_truth": gt,  # stripped before the SLM sees it (see spec 01)
-        }
+        # Built through the Telemetry contract (improvement #3) — no hand-rolled dicts on
+        # the bus, so a renamed field breaks the contract test, not four directories.
+        return messages.Telemetry(
+            device_id=self.config["device_id"],
+            machine=self.config["machine"],
+            ts=_now_iso(),
+            sensors=values,
+            workload=round(workload, 3),      # exposed for operating-point context (R7)
+            **{"_ground_truth": gt},          # stripped before the SLM sees it (spec 01)
+        ).to_payload()
 
     def _apply_imperfections(self, values: Dict[str, float]) -> None:
         """Real edge sensors are messy (spec 15 R6). When ``imperfections.enabled`` is set,

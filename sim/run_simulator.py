@@ -20,6 +20,7 @@ import time
 
 import yaml
 
+from common import bus, messages
 from sim.machine_simulator import MachineSimulator
 
 
@@ -29,23 +30,22 @@ def load_config(path: str) -> dict:
 
 
 def _handle_control(sim: MachineSimulator, payload: dict) -> None:
-    """Process a sim-control message: {action: inject|clear, fault, severity, ...}."""
-    action = payload.get("action")
+    """Process a sim-control message, validated against the SimControl contract."""
+    msg = bus.consume(payload, messages.SimControl, topic="sim/control")
+    if msg is None:
+        return
     try:
-        if action == "inject":
-            sim.inject(
-                name=payload["fault"],
-                severity=float(payload.get("severity", 0.5)),
-                onset=payload.get("onset"),
-                duration_s=float(payload.get("duration_s", 120.0)),
-            )
-            print(f"[control] injected {payload['fault']} "
-                  f"sev={payload.get('severity', 0.5)}", file=sys.stderr)
-        elif action == "clear":
+        if msg.action == "inject":
+            if not msg.fault:
+                raise ValueError("inject needs a fault name")
+            sim.inject(name=msg.fault, severity=msg.severity, onset=msg.onset,
+                       duration_s=msg.duration_s)
+            print(f"[control] injected {msg.fault} sev={msg.severity}", file=sys.stderr)
+        elif msg.action == "clear":
             sim.clear()
             print("[control] cleared fault", file=sys.stderr)
         else:
-            print(f"[control] ignoring unknown action: {action}", file=sys.stderr)
+            print(f"[control] ignoring unknown action: {msg.action}", file=sys.stderr)
     except (KeyError, ValueError) as exc:
         print(f"[control] bad command {payload!r}: {exc}", file=sys.stderr)
 

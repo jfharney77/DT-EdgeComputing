@@ -1,0 +1,679 @@
+{
+  "control_push": {
+    "additionalProperties": true,
+    "description": "Central \u2192 edge: threshold overrides (``None`` = explicit revert) and an instruction.\n\n``ttl_s`` is mandatory in spirit (spec 16 R1: pushes must expire) but optional on the\nwire so an ack-only push stays minimal; the edge defaults it.",
+    "properties": {
+      "ack_of": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ack Of"
+      },
+      "from": {
+        "title": "From",
+        "type": "string"
+      },
+      "instruction": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Instruction"
+      },
+      "schema_version": {
+        "default": 1,
+        "title": "Schema Version",
+        "type": "integer"
+      },
+      "threshold_updates": {
+        "anyOf": [
+          {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Threshold Updates"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      },
+      "ttl_s": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ttl S"
+      }
+    },
+    "required": [
+      "from",
+      "ts"
+    ],
+    "title": "ControlPush",
+    "type": "object"
+  },
+  "degraded": {
+    "additionalProperties": true,
+    "description": "Edge model tier went out (or came back) \u2014 improvement spec #2.",
+    "properties": {
+      "consecutive_failures": {
+        "default": 0,
+        "title": "Consecutive Failures",
+        "type": "integer"
+      },
+      "degraded": {
+        "title": "Degraded",
+        "type": "boolean"
+      },
+      "device_id": {
+        "title": "Device Id",
+        "type": "string"
+      },
+      "machine": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Machine"
+      },
+      "reason": {
+        "default": "",
+        "title": "Reason",
+        "type": "string"
+      },
+      "schema_version": {
+        "default": 1,
+        "title": "Schema Version",
+        "type": "integer"
+      },
+      "tier": {
+        "default": "rules",
+        "title": "Tier",
+        "type": "string"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      }
+    },
+    "required": [
+      "device_id",
+      "ts",
+      "degraded"
+    ],
+    "title": "DegradedNotice",
+    "type": "object"
+  },
+  "diagnosis": {
+    "additionalProperties": true,
+    "description": "Central's retained record of the latest diagnosis, for the twin/dashboard.",
+    "properties": {
+      "ack_of": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ack Of"
+      },
+      "diagnosis": {
+        "additionalProperties": true,
+        "title": "Diagnosis",
+        "type": "object"
+      },
+      "from": {
+        "title": "From",
+        "type": "string"
+      },
+      "schema_version": {
+        "default": 1,
+        "title": "Schema Version",
+        "type": "integer"
+      },
+      "trigger_device": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Trigger Device"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      }
+    },
+    "required": [
+      "from",
+      "ts",
+      "diagnosis"
+    ],
+    "title": "DiagnosisRecord",
+    "type": "object"
+  },
+  "escalation": {
+    "$defs": {
+      "Baseline": {
+        "additionalProperties": true,
+        "description": "A *configured* rule \u2014 central tightens relative to these, never to pushed values.",
+        "properties": {
+          "alarm": {
+            "title": "Alarm",
+            "type": "number"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alarm",
+          "direction"
+        ],
+        "title": "Baseline",
+        "type": "object"
+      },
+      "Implicated": {
+        "additionalProperties": true,
+        "description": "The most-deviant flagged sensor, so central can tighten a concrete threshold.",
+        "properties": {
+          "alarm": {
+            "title": "Alarm",
+            "type": "number"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "sensor": {
+            "title": "Sensor",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "sensor",
+          "value",
+          "alarm",
+          "direction"
+        ],
+        "title": "Implicated",
+        "type": "object"
+      },
+      "Triage": {
+        "additionalProperties": true,
+        "description": "The verdict slice an escalation carries (see common/verdict.py for the full schema).",
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "suspected_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Suspected Cause"
+          }
+        },
+        "required": [
+          "state",
+          "confidence"
+        ],
+        "title": "Triage",
+        "type": "object"
+      }
+    },
+    "additionalProperties": true,
+    "properties": {
+      "active_thresholds": {
+        "additionalProperties": {
+          "type": "number"
+        },
+        "title": "Active Thresholds",
+        "type": "object"
+      },
+      "baseline_thresholds": {
+        "additionalProperties": {
+          "$ref": "#/$defs/Baseline"
+        },
+        "title": "Baseline Thresholds",
+        "type": "object"
+      },
+      "device_id": {
+        "title": "Device Id",
+        "type": "string"
+      },
+      "implicated": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Implicated"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "machine": {
+        "title": "Machine",
+        "type": "string"
+      },
+      "msg_id": {
+        "title": "Msg Id",
+        "type": "string"
+      },
+      "schema_version": {
+        "default": 1,
+        "title": "Schema Version",
+        "type": "integer"
+      },
+      "telemetry_snapshot": {
+        "items": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "type": "object"
+        },
+        "title": "Telemetry Snapshot",
+        "type": "array"
+      },
+      "triage": {
+        "$ref": "#/$defs/Triage"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      }
+    },
+    "required": [
+      "msg_id",
+      "device_id",
+      "machine",
+      "ts",
+      "triage"
+    ],
+    "title": "Escalation",
+    "type": "object"
+  },
+  "peer": {
+    "additionalProperties": true,
+    "description": "Edge \u2194 edge: factory 'sensitize', smart-home 'shed load' / high-draw announcements.",
+    "properties": {
+      "draw": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Draw"
+      },
+      "from": {
+        "title": "From",
+        "type": "string"
+      },
+      "machine": {
+        "title": "Machine",
+        "type": "string"
+      },
+      "note": {
+        "default": "",
+        "title": "Note",
+        "type": "string"
+      },
+      "schema_version": {
+        "default": 1,
+        "title": "Schema Version",
+        "type": "integer"
+      },
+      "state": {
+        "title": "State",
+        "type": "string"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      }
+    },
+    "required": [
+      "from",
+      "machine",
+      "ts",
+      "state"
+    ],
+    "title": "PeerMessage",
+    "type": "object"
+  },
+  "sim_control": {
+    "additionalProperties": true,
+    "description": "Operator \u2192 simulator: inject or clear a fault. Not part of the edge\u2194central protocol,\nbut it rides the same bus, so it gets the same treatment.",
+    "properties": {
+      "action": {
+        "title": "Action",
+        "type": "string"
+      },
+      "duration_s": {
+        "default": 120.0,
+        "title": "Duration S",
+        "type": "number"
+      },
+      "fault": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Fault"
+      },
+      "onset": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Onset"
+      },
+      "schema_version": {
+        "default": 1,
+        "title": "Schema Version",
+        "type": "integer"
+      },
+      "severity": {
+        "default": 0.5,
+        "title": "Severity",
+        "type": "number"
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "title": "SimControl",
+    "type": "object"
+  },
+  "status": {
+    "additionalProperties": true,
+    "description": "Retained per-device status: a triage verdict, a heartbeat/note, or the OFFLINE will.",
+    "properties": {
+      "active_thresholds": {
+        "anyOf": [
+          {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Active Thresholds"
+      },
+      "confidence": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Confidence"
+      },
+      "degraded": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Degraded"
+      },
+      "device_id": {
+        "title": "Device Id",
+        "type": "string"
+      },
+      "load_shed": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Load Shed"
+      },
+      "machine": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Machine"
+      },
+      "note": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Note"
+      },
+      "schema_version": {
+        "default": 1,
+        "title": "Schema Version",
+        "type": "integer"
+      },
+      "state": {
+        "title": "State",
+        "type": "string"
+      },
+      "summary": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Summary"
+      },
+      "ts": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ts"
+      }
+    },
+    "required": [
+      "device_id",
+      "state"
+    ],
+    "title": "EdgeStatus",
+    "type": "object"
+  },
+  "telemetry": {
+    "$defs": {
+      "GroundTruth": {
+        "additionalProperties": true,
+        "description": "Simulator truth: dashboards, scorecards and fine-tuning labels only (spec 01).",
+        "properties": {
+          "active_fault": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Active Fault"
+          },
+          "severity": {
+            "default": 0.0,
+            "title": "Severity",
+            "type": "number"
+          }
+        },
+        "title": "GroundTruth",
+        "type": "object"
+      }
+    },
+    "additionalProperties": true,
+    "properties": {
+      "_ground_truth": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/GroundTruth"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "device_id": {
+        "title": "Device Id",
+        "type": "string"
+      },
+      "machine": {
+        "title": "Machine",
+        "type": "string"
+      },
+      "schema_version": {
+        "default": 1,
+        "title": "Schema Version",
+        "type": "integer"
+      },
+      "sensors": {
+        "additionalProperties": {
+          "type": "number"
+        },
+        "title": "Sensors",
+        "type": "object"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      },
+      "workload": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Workload"
+      }
+    },
+    "required": [
+      "device_id",
+      "machine",
+      "ts",
+      "sensors"
+    ],
+    "title": "Telemetry",
+    "type": "object"
+  }
+}

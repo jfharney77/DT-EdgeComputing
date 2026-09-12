@@ -19,7 +19,7 @@ from typing import Callable
 
 from central import llm
 from common import diagnosis as diag_schema
-from common import obs, topics
+from common import bus, messages, obs, topics
 
 _LOG = obs.get_logger("central.agent")
 
@@ -58,18 +58,22 @@ class CentralAgent:
 
     # ----------------------------------------------------------- inbound handlers
     def on_telemetry(self, _topic: str, sample: dict) -> None:
-        sensors = sample.get("sensors")
-        machine = sample.get("machine") or sample.get("machine_id")
-        if sensors and machine:
-            self.latest_telemetry[machine] = sensors
+        msg = bus.consume(sample, messages.Telemetry, _LOG, _topic)
+        if msg is None:
+            return
+        if msg.sensors and msg.machine:
+            self.latest_telemetry[msg.machine] = msg.sensors
 
-    def on_escalation(self, _topic: str, esc: dict) -> None:
-        if not topics.schema_ok(esc, _LOG):               # drop unknown schema (spec 16 R6)
+    def on_escalation(self, _topic: str, raw: dict) -> None:
+        # Validated against the Escalation contract on the way in (improvement #3): a
+        # malformed or unknown-schema escalation is rejected loudly by common.bus, so it
+        # can never reach the diagnoser or the actuation path.
+        model = bus.consume(raw, messages.Escalation, _LOG, _topic)
+        if model is None:
             return
-        if not esc.get("device_id") or not esc.get("machine"):
-            _LOG.warning("central %s: malformed escalation (no device/machine) — dropped",
-                         self.device_id)
-            return
+        # Work with the validated wire dict downstream: the diagnosers (central/llm.py) and
+        # the actuation envelope (common/diagnosis.py) read escalations as plain mappings.
+        esc = model.to_payload()
         now = self.clock()
         self._prune(now)
         msg_id = esc.get("msg_id")
@@ -112,36 +116,36 @@ class CentralAgent:
         for device_id, sensor_updates in updated.items():
             if not sensor_updates:
                 continue
-            self.publish(topics.control_for(self.root, device_id), {
-                "schema_version": topics.MESSAGE_SCHEMA_VERSION,
-                "from": self.device_id,
-                "ts": _now_iso(),
-                "ack_of": msg_id,
-                "threshold_updates": sensor_updates,
-                "ttl_s": ttl,                     # edge reverts to baseline after this (R1)
-                "instruction": action,
-            }, qos=1, retain=False)
+            bus.publish(self.publish, topics.control_for(self.root, device_id),
+                        messages.ControlPush(**{
+                            "from": self.device_id,
+                            "ts": _now_iso(),
+                            "ack_of": msg_id,
+                            "threshold_updates": sensor_updates,
+                            "ttl_s": ttl,       # edge reverts to baseline after this (R1)
+                            "instruction": action,
+                        }), qos=1, retain=False)
             self._log(f"pushed thresholds to {device_id}: {sensor_updates} (ttl={ttl}s)")
 
         # 2) Always acknowledge the escalating device (even if no threshold change).
         if esc["device_id"] not in updated:
-            self.publish(topics.control_for(self.root, esc["device_id"]), {
-                "schema_version": topics.MESSAGE_SCHEMA_VERSION,
-                "from": self.device_id,
-                "ts": _now_iso(),
-                "ack_of": msg_id,
-                "instruction": action,
-            }, qos=1, retain=False)
+            bus.publish(self.publish, topics.control_for(self.root, esc["device_id"]),
+                        messages.ControlPush(**{
+                            "from": self.device_id,
+                            "ts": _now_iso(),
+                            "ack_of": msg_id,
+                            "instruction": action,
+                        }), qos=1, retain=False)
 
         # 3) Record the full diagnosis for the twin/dashboard (retained = latest is live).
-        self.publish(topics.diagnosis_for(self.root), {
-            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
-            "from": self.device_id,
-            "ts": _now_iso(),
-            "ack_of": msg_id,
-            "trigger_device": esc["device_id"],
-            "diagnosis": diagnosis,
-        }, qos=1, retain=True)
+        bus.publish(self.publish, topics.diagnosis_for(self.root),
+                    messages.DiagnosisRecord(**{
+                        "from": self.device_id,
+                        "ts": _now_iso(),
+                        "ack_of": msg_id,
+                        "trigger_device": esc["device_id"],
+                        "diagnosis": diagnosis,
+                    }), qos=1, retain=True)
 
         self._log(f"diagnosis [{diagnosis['scope']}/{diagnosis['severity']}] "
                   f"{diagnosis['root_cause']}")

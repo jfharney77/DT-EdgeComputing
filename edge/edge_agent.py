@@ -13,7 +13,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Callable
 
-from common import diagnosis, obs, topics
+from common import bus, diagnosis, messages, obs, topics
 from edge import rules
 
 _LOG = obs.get_logger("edge.agent")
@@ -72,7 +72,10 @@ class EdgeAgent:
 
     # ----------------------------------------------------------- inbound handlers
     def on_telemetry(self, _topic: str, sample: dict) -> None:
-        sensors = sample.get("sensors", {})  # _ground_truth is intentionally ignored
+        msg = bus.consume(sample, messages.Telemetry, _LOG, _topic)
+        if msg is None:
+            return
+        sensors = msg.sensors                # _ground_truth is intentionally ignored
         if not sensors:
             return
         self.window.append(sensors)
@@ -86,13 +89,16 @@ class EdgeAgent:
         self._last_triage = now
         self._triage(now)
 
-    def on_control(self, _topic: str, msg: dict) -> None:
-        if not topics.schema_ok(msg, _LOG):               # drop unknown schema (spec 16 R6)
+    def on_control(self, _topic: str, raw: dict) -> None:
+        # Validated on the way in (improvement #3): a payload that doesn't match the
+        # ControlPush contract — or speaks a schema major we don't — never actuates.
+        msg = bus.consume(raw, messages.ControlPush, _LOG, _topic)
+        if msg is None:
             return
-        ack = msg.get("ack_of")
-        ttl = msg.get("ttl_s", 300)
+        ack = msg.ack_of
+        ttl = 300 if msg.ttl_s is None else msg.ttl_s
         applied = {}
-        for s, val in (msg.get("threshold_updates") or {}).items():
+        for s, val in (msg.threshold_updates or {}).items():
             r = self.rules.get(s)
             if r is None:
                 _LOG.warning("edge %s: ignoring push for unknown sensor %r", self.device_id, s)
@@ -120,14 +126,15 @@ class EdgeAgent:
         if applied:
             _LOG.info("edge %s: applied pushed thresholds %s (ttl=%ss, ack_of=%s)",
                       self.device_id, applied, ttl, ack)
-        if msg.get("instruction"):
+        if msg.instruction:
             _LOG.info("edge %s: instruction from central (ack_of=%s): %s",
-                      self.device_id, ack, msg["instruction"])
+                      self.device_id, ack, msg.instruction)
 
-    def on_peer(self, _topic: str, msg: dict) -> None:
-        if not topics.schema_ok(msg, _LOG):               # drop unknown schema (spec 16 R6)
+    def on_peer(self, _topic: str, raw: dict) -> None:
+        msg = bus.consume(raw, messages.PeerMessage, _LOG, _topic)
+        if msg is None:
             return
-        if msg.get("from") == self.device_id:
+        if msg.from_ == self.device_id:
             return  # ignore our own broadcasts
         reaction = self.cfg.get("peer_reaction")
         if not reaction:
@@ -151,13 +158,13 @@ class EdgeAgent:
         if until <= now:
             return                                         # episode budget exhausted
         self._peer_until = until
-        self._peer_from = msg.get("from")
+        self._peer_from = msg.from_
         self._peer_mode = reaction
         if reaction == "sensitize":
             if entering:
-                self._log(f"raising sensitivity (peer {self._peer_from}: {msg.get('note')})")
+                self._log(f"raising sensitivity (peer {self._peer_from}: {msg.note})")
         elif reaction == "shed_load" and entering:
-            self._log(f"SHEDDING LOAD (peer {self._peer_from}: {msg.get('note')})")
+            self._log(f"SHEDDING LOAD (peer {self._peer_from}: {msg.note})")
             self._publish_status_simple("load_shed_started", now)
 
     # --------------------------------------------------------------- core triage
@@ -252,16 +259,15 @@ class EdgeAgent:
             return
         for t in self.breaker.drain_transitions():
             self._degraded_announced = t["degraded"]
-            self.publish(self.topics["degraded"], {
-                "schema_version": topics.MESSAGE_SCHEMA_VERSION,
-                "device_id": self.device_id,
-                "machine": self.machine,
-                "ts": _now_iso(),
-                "degraded": t["degraded"],
-                "reason": t["reason"],
-                "consecutive_failures": t["consecutive_failures"],
-                "tier": "rules" if t["degraded"] else "slm",
-            }, qos=1, retain=True)
+            bus.publish(self.publish, self.topics["degraded"], messages.DegradedNotice(
+                device_id=self.device_id,
+                machine=self.machine,
+                ts=_now_iso(),
+                degraded=t["degraded"],
+                reason=t["reason"],
+                consecutive_failures=t["consecutive_failures"],
+                tier="rules" if t["degraded"] else "slm",
+            ), qos=1, retain=True)
             self._log(f"tier {'DEGRADED → rules' if t['degraded'] else 'restored → slm'} "
                       f"({t['reason']})")
 
@@ -269,30 +275,28 @@ class EdgeAgent:
         return self._peer_mode == "shed_load" and now < self._peer_until
 
     def _publish_status(self, verdict: dict, eff: dict, now: float) -> None:
-        self.publish(self.topics["status"], {
-            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
-            "device_id": self.device_id,
-            "machine": self.machine,
-            "ts": _now_iso(),
-            "state": verdict["state"],
-            "confidence": verdict["confidence"],
-            "summary": verdict["summary"],
-            "active_thresholds": self._active_thresholds(eff),
-            "load_shed": self._shedding(now),
-            "degraded": self.degraded(),
-        }, qos=0, retain=True)
+        bus.publish(self.publish, self.topics["status"], messages.EdgeStatus(
+            device_id=self.device_id,
+            machine=self.machine,
+            ts=_now_iso(),
+            state=verdict["state"],
+            confidence=verdict["confidence"],
+            summary=verdict["summary"],
+            active_thresholds=self._active_thresholds(eff),
+            load_shed=self._shedding(now),
+            degraded=self.degraded(),
+        ), qos=0, retain=True)
 
     def _publish_status_simple(self, note: str, now: float) -> None:
-        self.publish(self.topics["status"], {
-            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
-            "device_id": self.device_id,
-            "machine": self.machine,
-            "ts": _now_iso(),
-            "state": "NORMAL",
-            "note": note,
-            "load_shed": self._shedding(now),
-            "degraded": self.degraded(),
-        }, qos=0, retain=True)
+        bus.publish(self.publish, self.topics["status"], messages.EdgeStatus(
+            device_id=self.device_id,
+            machine=self.machine,
+            ts=_now_iso(),
+            state="NORMAL",
+            note=note,
+            load_shed=self._shedding(now),
+            degraded=self.degraded(),
+        ), qos=0, retain=True)
 
     def _implicated(self, eff: dict, latest: dict) -> dict | None:
         """The single most-deviant flagged sensor + its active alarm/direction, so the
@@ -314,37 +318,36 @@ class EdgeAgent:
 
     def _publish_escalation(self, verdict: dict, eff: dict, now: float) -> None:
         msg_id = str(uuid.uuid4())
-        self.publish(self.topics["escalation"], {
-            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
-            "msg_id": msg_id,
-            "device_id": self.device_id,
-            "machine": self.machine,
-            "ts": _now_iso(),
-            "triage": {
-                "state": verdict["state"],
-                "confidence": verdict["confidence"],
-                "summary": verdict["summary"],
-                "suspected_cause": verdict["suspected_cause"],
-            },
-            "active_thresholds": self._active_thresholds(eff),
+        bus.publish(self.publish, self.topics["escalation"], messages.Escalation(
+            msg_id=msg_id,
+            device_id=self.device_id,
+            machine=self.machine,
+            ts=_now_iso(),
+            triage=messages.Triage(
+                state=verdict["state"],
+                confidence=verdict["confidence"],
+                summary=verdict["summary"],
+                suspected_cause=verdict["suspected_cause"],
+            ),
+            active_thresholds=self._active_thresholds(eff),
             # Configured baselines (spec 16 R1): central tightens relative to these — never
             # to the effective values above, which may already carry a push (the old ratchet).
-            "baseline_thresholds": {s: {"alarm": r["alarm"], "direction": r["direction"]}
-                                    for s, r in self.rules.items()},
-            "implicated": self._implicated(eff, self.window[-1]),
-            "telemetry_snapshot": list(self.window)[-5:],
-        }, qos=1, retain=False)
+            baseline_thresholds={s: messages.Baseline(alarm=r["alarm"],
+                                                      direction=r["direction"])
+                                 for s, r in self.rules.items()},
+            implicated=(messages.Implicated(**imp) if (imp := self._implicated(
+                eff, self.window[-1])) else None),
+            telemetry_snapshot=list(self.window)[-5:],
+        ), qos=1, retain=False)
         self._log(f"escalated ({verdict['suspected_cause']}, conf={verdict['confidence']})")
 
     def _publish_peer(self, note: str, now: float, state: str, extra: dict | None = None) -> None:
-        payload = {
-            "schema_version": topics.MESSAGE_SCHEMA_VERSION,
+        msg = messages.PeerMessage(**{
             "from": self.device_id,
             "machine": self.machine,
             "ts": _now_iso(),
             "state": state,
             "note": note,
-        }
-        if extra:
-            payload.update(extra)
-        self.publish(self.topics["peer"], payload, qos=1, retain=False)
+            **(extra or {}),
+        })
+        bus.publish(self.publish, self.topics["peer"], msg, qos=1, retain=False)

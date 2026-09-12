@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from common import verdict
+from common import messages, verdict
 from edge import slm
 from edge.edge_agent import EdgeAgent
 from edge.run_edge import load_config
@@ -126,7 +126,9 @@ def test_agent_publishes_a_degraded_notice_and_flags_its_status(fixture_ollama):
     agent = EdgeAgent(cfg, lambda t, p, **kw: sent.append((t, p)), classify=classify)
 
     latest, *_ = _window(cfg)
-    agent.on_telemetry("t", {"sensors": latest})
+    agent.on_telemetry("factory/cnc_mill/telemetry", messages.Telemetry(
+        device_id="edge-01", machine="cnc_mill", ts="2026-09-11T00:00:00.000Z",
+        sensors=latest).to_payload())
 
     degraded = [p for t, p in sent if t.endswith("/degraded")]
     assert degraded and degraded[0]["degraded"] is True

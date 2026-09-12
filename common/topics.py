@@ -70,12 +70,13 @@ def status_for(root: str, device_id: str) -> str:
 def offline_payload(device_id: str, machine: str | None = None, note: str = "") -> dict:
     """Retained OFFLINE status (spec 16 R3): set as every client's MQTT Last Will and
     published on clean shutdown, so a dead node is visibly offline instead of frozen at
-    its last healthy status."""
-    return {
-        "schema_version": MESSAGE_SCHEMA_VERSION,
-        "device_id": device_id,
-        "machine": machine,
-        "state": "OFFLINE",
-        "note": note or "connection lost",
-    }
+    its last healthy status.
+
+    Built through the ``EdgeStatus`` contract (improvement #3). Imported lazily because
+    ``common.messages`` imports this module for the envelope version.
+    """
+    from common.messages import EdgeStatus
+
+    return EdgeStatus(device_id=device_id, machine=machine, state="OFFLINE",
+                      note=note or "connection lost").to_payload()
 
